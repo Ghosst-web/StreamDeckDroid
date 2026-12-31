@@ -68,6 +68,7 @@ import io.streamdeckdroid.media.AudioSourceId
 import io.streamdeckdroid.media.DefaultScenes
 import io.streamdeckdroid.media.EngineState
 import io.streamdeckdroid.media.Preset
+import io.streamdeckdroid.media.TargetState
 import io.streamdeckdroid.studio.StudioViewModel
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -101,7 +102,10 @@ fun StudioScreen(
                 // Estado de red y temperatura
                 val dropped = targets.values.sumOf { it.droppedPackets }
                 Text("${status.effectiveFps} fps · ${status.effectiveKbps} kbps · drops $dropped · ${thermalLabel(status.thermalStatus)}")
-                targets.values.forEach { Text("${it.name}: ${it.state} · ${it.sentBytes / 1_000_000} MB") }
+                targets.values.forEach { t ->
+                    Text("${t.name}: ${stateLabel(t.state)} · ${t.sentBytes / 1_000_000} MB")
+                    t.detail?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
                 status.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
                 Text("Escenas", style = MaterialTheme.typography.titleMedium)
@@ -232,6 +236,7 @@ private fun ChatDock(vm: StudioViewModel, modifier: Modifier) {
 
     Surface(modifier, tonalElevation = 2.dp) {
         Column(Modifier.padding(8.dp)) {
+            if (messages.isEmpty()) Text("Aquí sale el chat (por ahora solo Twitch).", style = MaterialTheme.typography.labelMedium)
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
                 items(messages, key = { "${it.platform}:${it.id}" }) { ChatLine(it) }
             }
@@ -256,6 +261,13 @@ private fun ChatLine(m: ChatMessage) {
             },
         )
     }
+}
+
+private fun stateLabel(state: TargetState) = when (state) {
+    TargetState.CONNECTING -> "conectando"
+    TargetState.LIVE -> "EN VIVO"
+    TargetState.RETRYING -> "reintentando"
+    TargetState.FAILED -> "falló"
 }
 
 private fun thermalLabel(status: Int) = when {

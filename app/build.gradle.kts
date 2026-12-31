@@ -14,8 +14,8 @@ android {
         applicationId = "io.streamdeckdroid"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
         buildConfigField("boolean", "SIMULATED_TRANSPORT", (!useRootEncoder).toString())
     }
     buildFeatures { compose = true; buildConfig = true }

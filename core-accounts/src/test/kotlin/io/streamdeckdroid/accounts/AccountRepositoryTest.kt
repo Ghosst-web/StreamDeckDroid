@@ -44,6 +44,12 @@ class AccountRepositoryTest {
         DefaultAccountRepository(InMemorySecretStore()).save(dest("1", ""))
     }
 
+    @Test fun `completa el servidor de Kick`() {
+        val kick = Destination("k", "yo", Platform.KICK, "rtmps://abc.global-contribute.live-video.net", "sk_1")
+        assertEquals("rtmps://abc.global-contribute.live-video.net:443/app/sk_1", IngestUrl.build(kick))
+        assertEquals("rtmps://abc.global-contribute.live-video.net:443/app/sk_1", IngestUrl.build(kick.copy(serverUrl = kick.serverUrl + ":443/app/")))
+    }
+
     @Test fun `valida y construye URLs`() {
         val srt = Destination("s", "SRT", Platform.GENERIC, "srt://host:9000", "")
         assertNull(IngestUrl.validate(srt))

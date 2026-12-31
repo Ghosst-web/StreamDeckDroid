@@ -13,7 +13,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import io.streamdeckdroid.accounts.Destination
 import io.streamdeckdroid.accounts.Platform
 import io.streamdeckdroid.chat.ChatAggregatorService
-import io.streamdeckdroid.chat.FakeChatConnector
 import io.streamdeckdroid.chat.TwitchChatConnector
 import io.streamdeckdroid.chat.android.OkHttpLineSocket
 import io.streamdeckdroid.media.EngineState
@@ -54,7 +53,7 @@ class AndroidSessionController @Inject constructor(
         loadStartImage()
     }
 
-    private var chatKey: List<Pair<Platform, String>>? = null
+    private var chatChannel: String? = null
 
     override fun goLive(config: StreamConfig) = StreamingService.goLive(context, config)
     override fun stopLive() = StreamingService.stop(context)
@@ -121,23 +120,10 @@ class AndroidSessionController @Inject constructor(
     }
 
     override fun refreshChat(destinations: List<Destination>) {
-        val platforms = destinations.map { it.platform }.filter { it != Platform.GENERIC && it != Platform.TIKTOK }.toSet()
-        // En Twitch el canal sale del nombre: si cambia, hay que reconectar.
-        val key = platforms.sorted().map { p ->
-            p to if (p == Platform.TWITCH) destinations.first { it.platform == p }.name else ""
-        }
-        if (key == chatKey) return
-        chatKey = key
-        chat.start(
-            platforms.map { platform ->
-                // El nombre del destino Twitch se usa como canal (lectura anónima).
-                // YouTube y Kick usan demo hasta que aportes OAuth / relay (ver README).
-                if (platform == Platform.TWITCH) {
-                    TwitchChatConnector(OkHttpLineSocket(), destinations.first { it.platform == platform }.name)
-                } else {
-                    FakeChatConnector(platform)
-                }
-            },
-        )
+        // Solo chat real. En Twitch el canal es el usuario guardado; si cambia, se reconecta.
+        val channel = destinations.firstOrNull { it.platform == Platform.TWITCH }?.name.orEmpty()
+        if (channel == chatChannel) return
+        chatChannel = channel
+        chat.start(if (channel.isEmpty()) emptyList() else listOf(TwitchChatConnector(OkHttpLineSocket(), channel)))
     }
 }

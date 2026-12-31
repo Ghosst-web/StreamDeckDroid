@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 
 enum class TargetState { CONNECTING, LIVE, RETRYING, FAILED }
 
-data class TargetStatus(val name: String, val state: TargetState, val droppedPackets: Long = 0, val sentBytes: Long = 0)
+data class TargetStatus(val name: String, val state: TargetState, val droppedPackets: Long = 0, val sentBytes: Long = 0, val detail: String? = null)
 
 /**
  * Simulcast 1..N. Cada destino tiene su corrutina y su cola acotada, así un destino lento
@@ -103,7 +103,10 @@ class MultiTargetManager(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // No se registra e.message: podría contener la URL con la clave.
+                // El mensaje se muestra al usuario, nunca con la clave.
+                val key = target.destination.streamKey
+                val reason = (e.message ?: e.javaClass.simpleName).let { if (key.isBlank()) it else it.replace(key, "***") }
+                edit(target) { it.copy(detail = reason.take(160)) }
             } finally {
                 target.connected = false
                 transport?.close()
@@ -117,7 +120,8 @@ class MultiTargetManager(
         }
     }
 
-    private fun setState(t: Target, state: TargetState) = edit(t) { it.copy(state = state) }
+    private fun setState(t: Target, state: TargetState) =
+        edit(t) { it.copy(state = state, detail = if (state == TargetState.LIVE) null else it.detail) }
 
     private fun count(t: Target, dropped: Long = 0, bytes: Long = 0) =
         edit(t) { it.copy(droppedPackets = it.droppedPackets + dropped, sentBytes = it.sentBytes + bytes) }

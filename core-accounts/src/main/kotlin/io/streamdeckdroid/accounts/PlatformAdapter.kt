@@ -37,7 +37,11 @@ object IngestUrl {
 
     /** RTMP: servidor/clave. SRT: la clave viaja como streamid en la ruta (formato de RootEncoder). */
     fun build(destination: Destination): String {
-        val base = destination.serverUrl.trim().trimEnd('/')
+        var base = destination.serverUrl.trim().trimEnd('/')
+        val authority = base.substringAfter("://")
+        if (base.startsWith("rtmps://", true) && '/' !in authority && authority.substringBefore(':').endsWith(".live-video.net")) {
+            base = "rtmps://${authority.substringBefore(':')}:443/app"
+        }
         val key = destination.streamKey.trim().trimStart('/')
         return if (key.isEmpty()) base else "$base/$key"
     }

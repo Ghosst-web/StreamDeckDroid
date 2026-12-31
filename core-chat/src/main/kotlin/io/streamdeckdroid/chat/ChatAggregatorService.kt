@@ -37,6 +37,7 @@ class ChatAggregatorService(
     @Synchronized
     fun start(newConnectors: List<ChatConnector>) {
         stop()
+        _messages.value = emptyList()
         connectors = newConnectors
         jobs = newConnectors.map { scope.launch { run(it) } }
     }

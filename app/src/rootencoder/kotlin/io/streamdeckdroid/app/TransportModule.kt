@@ -25,7 +25,6 @@ import kotlinx.coroutines.withTimeout
 /*
  * Adaptador sobre los clientes de protocolo de RootEncoder (Apache-2.0): se les entregan
  * muestras ya codificadas, así una sola codificación sirve a N destinos.
- * AVISO: no se ha compilado contra la librería; verifica las firmas con la versión fijada.
  */
 
 internal class Events : ConnectChecker {
@@ -34,15 +33,15 @@ internal class Events : ConnectChecker {
 
     override fun onConnectionStarted(url: String) = Unit
     override fun onConnectionSuccess() { connected.complete(Unit) }
-    override fun onConnectionFailed(reason: String) = fail()
+    override fun onConnectionFailed(reason: String) = fail(reason)
     override fun onNewBitrate(bitrate: Long) = Unit
-    override fun onDisconnect() = fail()
-    override fun onAuthError() = fail()
+    override fun onDisconnect() = fail("Desconectado")
+    override fun onAuthError() = fail("Clave rechazada")
     override fun onAuthSuccess() = Unit
 
-    private fun fail() {
+    private fun fail(reason: String) {
         lost = true
-        connected.completeExceptionally(IOException("conexión rechazada o perdida"))
+        connected.completeExceptionally(IOException(reason))
     }
 }
 
@@ -60,8 +59,8 @@ internal abstract class RootEncoderTransport : StreamTransport {
         if (events.lost) throw IOException("conexión perdida")
         val info = MediaCodec.BufferInfo()
         info.set(0, packet.data.size, packet.ptsUs, if (packet.isKeyframe) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
-        // duplicate no copia: cada destino tiene su propio cursor sobre los mismos bytes.
-        val buffer = ByteBuffer.wrap(packet.data).asReadOnlyBuffer()
+        // Copia por destino: la librería encola el buffer y no debe compartirlo.
+        val buffer = ByteBuffer.wrap(packet.data.clone())
         if (packet.type == TrackType.VIDEO) sendVideo(buffer, info) else sendAudio(buffer, info)
     }
 
