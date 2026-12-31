@@ -12,7 +12,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,9 +38,10 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val prefs = getSharedPreferences("ui", MODE_PRIVATE)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            MaterialTheme(colorScheme = GussColors) {
                 Surface {
                     var onboarding by rememberSaveable { mutableStateOf(!prefs.getBoolean("onboarded", false)) }
+                    var editingAccounts by rememberSaveable { mutableStateOf(false) }
                     val projection = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
                         val data = result.data
                         if (result.resultCode == RESULT_OK && data != null) StreamingService.startScreen(this, data)
@@ -51,8 +51,12 @@ class MainActivity : ComponentActivity() {
                             projection.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
                         }
                     }
-                    if (onboarding) {
-                        OnboardingScreen(accounts, requiredPermissions()) { config ->
+                    if (onboarding || editingAccounts) {
+                        OnboardingScreen(accounts, requiredPermissions(), accountsOnly = !onboarding) { config ->
+                            if (config == null) {
+                                editingAccounts = false
+                                return@OnboardingScreen
+                            }
                             prefs.edit().putBoolean("onboarded", true)
                                 .putInt("height", config.height).putInt("fps", config.fps).putInt("kbps", config.videoKbps)
                                 .apply()
@@ -63,7 +67,7 @@ class MainActivity : ComponentActivity() {
                         val recommended = Preset.entries
                             .firstOrNull { it.config.height == prefs.getInt("height", 0) && it.config.fps == prefs.getInt("fps", 0) }
                         StudioScreen(
-                            onManageAccounts = { onboarding = true },
+                            onManageAccounts = { editingAccounts = true },
                             recommended = recommended,
                             recommendedKbps = prefs.getInt("kbps", 0),
                         )

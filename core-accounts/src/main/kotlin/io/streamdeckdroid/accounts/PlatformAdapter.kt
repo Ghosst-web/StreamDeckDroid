@@ -20,6 +20,7 @@ object PlatformAdapters {
         adapter(Platform.TWITCH, "rtmps://live.twitch.tv:443/app", 6000),
         adapter(Platform.YOUTUBE, "rtmps://a.rtmps.youtube.com:443/live2", 9000),
         adapter(Platform.KICK, null, 8000),
+        adapter(Platform.TIKTOK, null, 4000),
         adapter(Platform.GENERIC, null, 12000),
     ).associateBy { it.platform }
 

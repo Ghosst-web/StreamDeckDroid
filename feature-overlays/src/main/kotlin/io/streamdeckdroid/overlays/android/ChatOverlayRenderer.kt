@@ -8,6 +8,7 @@ import android.graphics.PorterDuff
 import android.graphics.RectF
 import android.text.TextPaint
 import android.text.TextUtils
+import io.streamdeckdroid.accounts.Platform
 import io.streamdeckdroid.chat.BurnInController
 import io.streamdeckdroid.chat.ChatAggregatorService
 import io.streamdeckdroid.chat.ChatMessage
@@ -29,6 +30,7 @@ class ChatOverlayRenderer(
     private val chat: ChatAggregatorService,
     private val compositor: SceneCompositor,
     private val layerId: String = "chat",
+    private val icons: Map<Platform, Bitmap> = emptyMap(),
 ) : BurnInController {
     private val enabled = MutableStateFlow(false)
     private val style = MutableStateFlow(OverlayStyle())
@@ -74,11 +76,14 @@ class ChatOverlayRenderer(
             val top = bottom - ROW
             if (top < 0) break
             canvas.drawRoundRect(RectF(0f, top + 4, WIDTH.toFloat(), bottom), 14f, 14f, background)
-            name.color = m.colorArgb ?: 0xFF9C7BFF.toInt()
-            val label = TextUtils.ellipsize("${m.platform.label.first()} · ${m.author}", name, WIDTH - 32f, TextUtils.TruncateAt.END)
-            canvas.drawText(label, 0, label.length, 16f, top + 36, name)
+            val icon = icons[m.platform]
+            if (icon != null) canvas.drawBitmap(icon, null, RectF(14f, top + 14, 46f, top + 46), null)
+            val start = if (icon != null) 58f else 16f
+            name.color = 0xFFFF8A8A.toInt()
+            val label = TextUtils.ellipsize(m.author, name, WIDTH - start - 16f, TextUtils.TruncateAt.END)
+            canvas.drawText(label, 0, label.length, start, top + 39, name)
             val text = TextUtils.ellipsize(m.text, body, WIDTH - 32f, TextUtils.TruncateAt.END)
-            canvas.drawText(text, 0, text.length, 16f, top + 70, body)
+            canvas.drawText(text, 0, text.length, 16f, top + 72, body)
             bottom = top
         }
     }

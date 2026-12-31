@@ -20,8 +20,8 @@
     <application
         android:name=".StreamDeckApp"
         android:allowBackup="false"
-        android:label="StreamDeckDroid"
-        android:icon="@android:drawable/presence_video_online"
+        android:label="GUSSTREAM"
+        android:icon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
         <activity

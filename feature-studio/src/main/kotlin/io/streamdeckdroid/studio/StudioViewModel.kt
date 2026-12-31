@@ -11,12 +11,14 @@ import io.streamdeckdroid.chat.ChatAggregatorService
 import io.streamdeckdroid.chat.OverlayStyle
 import io.streamdeckdroid.media.AudioSettings
 import io.streamdeckdroid.media.DefaultScenes
+import io.streamdeckdroid.media.LayerKind
 import io.streamdeckdroid.media.Preset
 import io.streamdeckdroid.media.Scene
 import io.streamdeckdroid.media.StreamConfig
 import io.streamdeckdroid.media.StreamEngine
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -26,6 +28,11 @@ interface SessionController {
     fun goLive(config: StreamConfig)
     fun stopLive()
     fun requestScreenCapture()
+    fun stopScreenCapture()
+    val screenActive: StateFlow<Boolean>
+    val screenError: StateFlow<String?>
+    /** Imagen de la escena "Comenzamos" (content URI). */
+    fun setStartImage(uri: String)
     fun switchCamera()
     fun setPreview(surface: Surface?)
     /** Devuelve si la burbuja quedó visible. */
@@ -61,9 +68,18 @@ class StudioViewModel @Inject constructor(
     val levels = engine.audioLevels
     val destinations = accounts.destinations
     val messages = chat.messages
-    val chatStatus = chat.status
+    val screenActive = session.screenActive
+    val screenError = session.screenError
 
     init {
+        // Al empezar la captura se cambia a una escena que la muestre; si no, parece que no funciona.
+        viewModelScope.launch {
+            session.screenActive.collect { active ->
+                if (active && _ui.value.scene.layers.none { it.kind == LayerKind.SCREEN }) {
+                    selectScene(DefaultScenes.all.first { it.id == "screen" })
+                }
+            }
+        }
         viewModelScope.launch {
             accounts.load()
             accounts.destinations.collect { session.refreshChat(it.filter { d -> d.enabled }) }
@@ -109,6 +125,8 @@ class StudioViewModel @Inject constructor(
     }
 
     fun requestScreen() = session.requestScreenCapture()
+    fun stopScreen() = session.stopScreenCapture()
+    fun setStartImage(uri: String) = session.setStartImage(uri)
     fun switchCamera() = session.switchCamera()
     fun setPreview(surface: Surface?) = session.setPreview(surface)
 }

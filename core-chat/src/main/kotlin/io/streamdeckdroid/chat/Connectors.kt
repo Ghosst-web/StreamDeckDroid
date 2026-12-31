@@ -18,7 +18,7 @@ class FakeChatConnector(override val platform: Platform, private val intervalMs:
         while (true) {
             delay(intervalMs)
             val text = SAMPLES[n % SAMPLES.size]
-            emit(ChatEvent.Message(ChatMessage("demo-$platform-$n", platform, "viewer${n % 7}", "$text (${n + 1})", System.currentTimeMillis())))
+            emit(ChatEvent.Message(ChatMessage("demo-$platform-$n", platform, "Ejemplo ${n % 7 + 1}", text, System.currentTimeMillis())))
             n++
         }
     }

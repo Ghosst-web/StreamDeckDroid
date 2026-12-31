@@ -2,6 +2,7 @@ package io.streamdeckdroid.app
 
 import android.app.Application
 import android.content.Context
+import android.graphics.BitmapFactory
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -10,9 +11,11 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import io.streamdeckdroid.accounts.AccountRepository
 import io.streamdeckdroid.accounts.DefaultAccountRepository
+import io.streamdeckdroid.accounts.Platform
 import io.streamdeckdroid.accounts.android.KeystoreSecretStore
 import io.streamdeckdroid.chat.BurnInController
 import io.streamdeckdroid.chat.ChatAggregatorService
+import io.streamdeckdroid.chat.android.platformIcon
 import io.streamdeckdroid.media.DefaultStreamEngine
 import io.streamdeckdroid.media.MultiTargetManager
 import io.streamdeckdroid.media.StreamEngine
@@ -58,8 +61,17 @@ object AppModule {
 
     @Provides @Singleton fun chat(scope: CoroutineScope): ChatAggregatorService = ChatAggregatorService(scope)
 
-    @Provides @Singleton fun burnIn(scope: CoroutineScope, chat: ChatAggregatorService, compositor: GlSceneCompositor): BurnInController =
-        ChatOverlayRenderer(scope, chat, compositor)
+    @Provides @Singleton fun burnIn(
+        @ApplicationContext c: Context,
+        scope: CoroutineScope,
+        chat: ChatAggregatorService,
+        compositor: GlSceneCompositor,
+    ): BurnInController {
+        val icons = Platform.entries.mapNotNull { p ->
+            platformIcon(p)?.let { p to BitmapFactory.decodeResource(c.resources, it) }
+        }.toMap()
+        return ChatOverlayRenderer(scope, chat, compositor, icons = icons)
+    }
 
     @Provides @Singleton fun session(impl: AndroidSessionController): SessionController = impl
 }

@@ -14,6 +14,8 @@ import android.os.HandlerThread
 import android.view.Display
 import android.view.Surface
 import io.streamdeckdroid.media.LayerKind
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Cámara (Camera2) y pantalla (MediaProjection) pintando en las texturas del compositor. */
 class CaptureController(private val context: Context, private val compositor: GlSceneCompositor) {
@@ -26,6 +28,9 @@ class CaptureController(private val context: Context, private val compositor: Gl
     @Volatile var projection: MediaProjection? = null
         private set
     private var generation = 0
+    private val _screenActive = MutableStateFlow(false)
+    val screenActive = _screenActive.asStateFlow()
+    val screenError = MutableStateFlow<String?>(null)
     private var sensorOrientation = 90
 
     var facing = CameraCharacteristics.LENS_FACING_BACK
@@ -99,16 +104,25 @@ class CaptureController(private val context: Context, private val compositor: Gl
     fun startScreen(newProjection: MediaProjection, width: Int = 1280, height: Int = 720) {
         stopScreen()
         projection = newProjection
+        screenError.value = null
         // Desde Android 14 hay que registrar el callback antes de crear el VirtualDisplay.
         newProjection.registerCallback(object : MediaProjection.Callback() {
-            override fun onStop() = stopScreen()
+            // El aviso de una captura anterior no debe cerrar la nueva.
+            override fun onStop() { if (projection === newProjection) stopScreen() }
         }, handler)
         compositor.inputSurface(LayerKind.SCREEN, width, height) { surface ->
-            // Cada consentimiento permite un único VirtualDisplay (Android 14+).
-            virtualDisplay = newProjection.createVirtualDisplay(
-                "streamdeck", width, height, context.resources.displayMetrics.densityDpi,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, handler,
-            )
+            if (projection !== newProjection) return@inputSurface
+            runCatching {
+                // Cada consentimiento permite un único VirtualDisplay (Android 14+).
+                virtualDisplay = newProjection.createVirtualDisplay(
+                    "streamdeck", width, height, context.resources.displayMetrics.densityDpi,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, handler,
+                )
+            }.onSuccess { _screenActive.value = true }
+                .onFailure {
+                    screenError.value = "No se pudo capturar la pantalla (${it.javaClass.simpleName})"
+                    stopScreen()
+                }
         }
     }
 
@@ -116,6 +130,7 @@ class CaptureController(private val context: Context, private val compositor: Gl
     fun stopScreen() {
         virtualDisplay?.release()
         virtualDisplay = null
+        _screenActive.value = false
         val old = projection ?: return
         projection = null
         runCatching { old.stop() }

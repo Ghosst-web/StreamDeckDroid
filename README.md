@@ -1,4 +1,4 @@
-# StreamDeckDroid
+# GUSSTREAM
 
 Estudio de streaming ligero para Android: escenas, simulcast RTMP/RTMPS/SRT y chat unificado.
 

@@ -2,6 +2,20 @@ package io.streamdeckdroid.studio.ui
 
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import io.streamdeckdroid.chat.android.platformIcon
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -56,6 +70,7 @@ import io.streamdeckdroid.media.EngineState
 import io.streamdeckdroid.media.Preset
 import io.streamdeckdroid.studio.StudioViewModel
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StudioScreen(
     onManageAccounts: () -> Unit,
@@ -70,6 +85,11 @@ fun StudioScreen(
     val status by vm.engineStatus.collectAsStateWithLifecycle()
     val targets by vm.targets.collectAsStateWithLifecycle()
     val destinations by vm.destinations.collectAsStateWithLifecycle()
+    val screenActive by vm.screenActive.collectAsStateWithLifecycle()
+    val screenError by vm.screenError.collectAsStateWithLifecycle()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        uri?.let { vm.setStartImage(it.toString()) }
+    }
     val live = status.state == EngineState.LIVE || status.state == EngineState.STARTING
 
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -84,6 +104,13 @@ fun StudioScreen(
                 targets.values.forEach { Text("${it.name}: ${it.state} · ${it.sentBytes / 1_000_000} MB") }
                 status.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
+                Text("Escenas", style = MaterialTheme.typography.titleMedium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DefaultScenes.all.forEach { scene ->
+                        FilterChip(ui.scene.id == scene.id, { vm.selectScene(scene) }, { Text(scene.name) })
+                    }
+                }
+
                 Button(
                     onClick = { vm.toggleLive(live) },
                     modifier = Modifier.fillMaxWidth().height(72.dp),
@@ -91,16 +118,19 @@ fun StudioScreen(
                 ) { Text(if (live) "DETENER" else "GO LIVE", style = MaterialTheme.typography.headlineMedium) }
 
                 ChipRow {
-                    DefaultScenes.all.forEach { scene ->
-                        FilterChip(ui.scene.id == scene.id, { vm.selectScene(scene) }, { Text(scene.name) })
+                    FilledTonalButton(onClick = { if (screenActive) vm.stopScreen() else vm.requestScreen() }) {
+                        Text(if (screenActive) "Dejar de capturar" else "Capturar pantalla")
+                    }
+                    TextButton(onClick = vm::switchCamera) { Text("Girar cámara") }
+                    TextButton(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                        Text("Cambiar imagen")
                     }
                 }
+                screenError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 ChipRow {
                     Preset.entries.forEach { p ->
                         FilterChip(ui.preset == p, { vm.selectPreset(p) }, { Text(p.label) }, enabled = !live)
                     }
-                    TextButton(onClick = vm::switchCamera) { Text("Girar cámara") }
-                    TextButton(onClick = vm::requestScreen, enabled = !live) { Text("Capturar pantalla") }
                 }
                 ChipRow {
                     destinations.forEach { d ->
@@ -195,7 +225,6 @@ private fun ResizableDock(vm: StudioViewModel) {
 @Composable
 private fun ChatDock(vm: StudioViewModel, modifier: Modifier) {
     val messages by vm.messages.collectAsStateWithLifecycle()
-    val status by vm.chatStatus.collectAsStateWithLifecycle()
     val ui by vm.ui.collectAsStateWithLifecycle()
     var draft by remember { mutableStateOf("") }
     val list = rememberLazyListState()
@@ -203,7 +232,6 @@ private fun ChatDock(vm: StudioViewModel, modifier: Modifier) {
 
     Surface(modifier, tonalElevation = 2.dp) {
         Column(Modifier.padding(8.dp)) {
-            Text(status.entries.joinToString { "${it.key.label}: ${it.value.name.lowercase()}" }.ifEmpty { "Chat sin conectar" }, style = MaterialTheme.typography.labelSmall)
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
                 items(messages, key = { "${it.platform}:${it.id}" }) { ChatLine(it) }
             }
@@ -218,9 +246,15 @@ private fun ChatDock(vm: StudioViewModel, modifier: Modifier) {
 
 @Composable
 private fun ChatLine(m: ChatMessage) {
-    Column(Modifier.padding(vertical = 4.dp)) {
-        Text("${m.platform.label} · ${m.author}", color = m.colorArgb?.let { Color(it) } ?: MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
-        Text(m.text)
+    Row(Modifier.padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        platformIcon(m.platform)?.let { Image(painterResource(it), contentDescription = m.platform.label, Modifier.size(20.dp)) }
+        Text(
+            buildAnnotatedString {
+                withStyle(SpanStyle(color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)) { append(m.author) }
+                append("  ")
+                append(m.text)
+            },
+        )
     }
 }
 

@@ -8,6 +8,11 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v4
+      # Misma firma de depuración en cada compilación: permite actualizar sin desinstalar.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: debug-keystore-v1
       # "bash" evita fallos si al subir los archivos se pierde el permiso de ejecución
       - run: bash gradlew testDebugUnitTest :app:assembleDebug
       - uses: actions/upload-artifact@v4

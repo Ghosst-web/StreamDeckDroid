@@ -1,6 +1,6 @@
 package io.streamdeckdroid.accounts
 
-enum class Platform(val label: String) { TWITCH("Twitch"), YOUTUBE("YouTube"), KICK("Kick"), GENERIC("RTMP/SRT") }
+enum class Platform(val label: String) { TWITCH("Twitch"), YOUTUBE("YouTube"), KICK("Kick"), TIKTOK("TikTok"), GENERIC("RTMP/SRT") }
 
 enum class Protocol { RTMP, RTMPS, SRT }
 

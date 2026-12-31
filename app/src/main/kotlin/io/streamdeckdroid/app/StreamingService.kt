@@ -58,12 +58,16 @@ class StreamingService : Service() {
 
     private fun startScreen(intent: Intent) {
         // Orden obligatorio: consentimiento -> startForeground(mediaProjection) -> getMediaProjection.
-        if (!foreground(withProjection = true)) return
-        val data = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_DATA, Intent::class.java)
-        else @Suppress("DEPRECATION") intent.getParcelableExtra<Intent>(EXTRA_DATA)
-        val manager = getSystemService(MediaProjectionManager::class.java)
-        val projection = data?.let { manager.getMediaProjection(Activity.RESULT_OK, it) } ?: return
-        capture.startScreen(projection)
+        if (!foreground(withProjection = true)) {
+            capture.screenError.value = "Android no permitió iniciar la captura"
+            return
+        }
+        runCatching {
+            val data = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_DATA, Intent::class.java)
+            else @Suppress("DEPRECATION") intent.getParcelableExtra<Intent>(EXTRA_DATA)
+            val manager = getSystemService(MediaProjectionManager::class.java)
+            capture.startScreen(checkNotNull(manager.getMediaProjection(Activity.RESULT_OK, checkNotNull(data))))
+        }.onFailure { capture.screenError.value = "No se pudo capturar la pantalla (${it.javaClass.simpleName})" }
     }
 
     private fun goLive(intent: Intent) {
@@ -113,7 +117,7 @@ class StreamingService : Service() {
         val stop = PendingIntent.getService(this, 0, Intent(this, StreamingService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.presence_video_online)
-            .setContentTitle("StreamDeckDroid activo")
+            .setContentTitle("GUSSTREAM activo")
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Detener", stop).build())
             .build()

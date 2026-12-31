@@ -52,12 +52,13 @@ data class Scene(val id: String, val name: String, val layers: List<Layer>)
 
 object DefaultScenes {
     private val chat = Layer("chat", LayerKind.CHAT, x = 0.02f, y = 0.45f, width = 0.35f, height = 0.53f)
-    private val mark = Layer("watermark", LayerKind.TEXT, x = 0.78f, y = 0.02f, width = 0.2f, height = 0.05f, alpha = 0.6f, text = "StreamDeckDroid")
+    private val mark = Layer("watermark", LayerKind.TEXT, x = 0.78f, y = 0.02f, width = 0.2f, height = 0.05f, alpha = 0.6f, text = "GUSSTREAM")
 
     val all = listOf(
         Scene("cam", "Cámara", listOf(Layer("camera", LayerKind.CAMERA), mark, chat)),
         Scene("game", "Juego + cámara", listOf(Layer("screen", LayerKind.SCREEN), Layer("camera", LayerKind.CAMERA, x = 0.73f, y = 0.73f, width = 0.25f, height = 0.25f), mark, chat)),
         Scene("screen", "Pantalla", listOf(Layer("screen", LayerKind.SCREEN), mark, chat)),
+        Scene("start", "Comenzamos", listOf(Layer("start_image", LayerKind.IMAGE), chat.copy(x = 0.75f, y = 0.40f, width = 0.21f, height = 0.41f))),
         Scene("brb", "Vuelvo pronto", listOf(Layer("brb", LayerKind.TEXT, x = 0.2f, y = 0.42f, width = 0.6f, height = 0.14f, text = "Vuelvo pronto"))),
     )
 }
