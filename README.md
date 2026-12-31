@@ -64,7 +64,8 @@ encajan como otra implementación de `StreamTransport`; ten en cuenta su licenci
 |---|---|
 | Twitch | IRC por WebSocket, lectura anónima conectada en la app. Para responder hace falta pasar token OAuth y login a `TwitchChatConnector`; la app aún no tiene ese inicio de sesión. |
 | YouTube | `YouTubeChatConnector` listo; falta implementar `YouTubeChatApi` (OAuth, `liveChatMessages`, cuota). La app usa datos demo. |
-| Kick | La API oficial entrega mensajes por webhooks: necesitas un backend que implemente `KickRelay`. La app usa datos demo. |
+| Kick (lectura) | La app lee el chat público por el WebSocket de la web de Kick (`KickPublicChatConnector`). No es oficial y puede dejar de funcionar. |
+| Kick (envío) | La API oficial entrega mensajes por webhooks: necesitas un backend que implemente `KickRelay`. La app usa datos demo. |
 
 Con los datos demo, "responder" solo hace eco local.
 

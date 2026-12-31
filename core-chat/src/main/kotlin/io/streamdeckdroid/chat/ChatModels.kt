@@ -33,6 +33,7 @@ data class OverlayStyle(
     val opacity: Float = 0.75f,
     val autoHideMs: Long = 15_000,
     val darkTheme: Boolean = true,
+    val textSize: Float = 14f,
 )
 
 /** Contrato entre la UI y el renderizador del overlay (implementado en feature-overlays). */

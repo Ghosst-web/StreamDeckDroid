@@ -23,6 +23,8 @@ interface StreamEngine {
     val audioLevels: StateFlow<Map<AudioSourceId, Float>>
     fun start(config: StreamConfig, destinations: List<Destination>)
     fun stop()
+    /** Conecta o corta un destino sin detener el resto del directo. */
+    fun setTargetActive(destination: Destination, active: Boolean)
     fun selectScene(scene: Scene)
     fun updateAudio(settings: AudioSettings)
     fun onThermalStatus(thermalStatus: Int, nowMs: Long)
@@ -64,6 +66,13 @@ class DefaultStreamEngine(
             release()
             _status.value = EngineStatus(EngineState.ERROR, error = "No se pudo iniciar (${e.javaClass.simpleName})")
         }
+    }
+
+    @Synchronized
+    override fun setTargetActive(destination: Destination, active: Boolean) {
+        val config = _status.value.config
+        if (_status.value.state != EngineState.LIVE || config == null) return
+        if (active) multiTarget.add(destination, config) else multiTarget.remove(destination.id)
     }
 
     @Synchronized

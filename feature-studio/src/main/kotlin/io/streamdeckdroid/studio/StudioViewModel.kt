@@ -39,17 +39,29 @@ interface SessionController {
     fun setBubble(visible: Boolean): Boolean
     /** Reconecta los chats según los destinos habilitados. */
     fun refreshChat(destinations: List<Destination>)
+    fun setBubbleStyle(style: OverlayStyle)
+    fun loadPrefs(): StudioPrefs
+    fun savePrefs(prefs: StudioPrefs)
 }
 
+/** Ajustes que se conservan entre sesiones. Posición de cámara en coordenadas 0..1. */
+data class StudioPrefs(
+    val overlay: OverlayStyle = OverlayStyle(),
+    val burnIn: Boolean = false,
+    val cameraX: Float = 0.73f,
+    val cameraY: Float = 0.73f,
+    val cameraSize: Float = 0.25f,
+    val kickChatroom: String = "",
+)
+
 data class StudioUiState(
+    val prefs: StudioPrefs = StudioPrefs(),
     val scene: Scene = DefaultScenes.all.first(),
     val audio: AudioSettings = AudioSettings(),
     val preset: Preset = Preset.P720_30,
     val kbps: Int = Preset.P720_30.config.videoKbps,
     val chatOpen: Boolean = true,
-    val burnIn: Boolean = false,
     val bubble: Boolean = false,
-    val overlay: OverlayStyle = OverlayStyle(),
     val notice: String? = null,
 )
 
@@ -72,6 +84,11 @@ class StudioViewModel @Inject constructor(
     val screenError = session.screenError
 
     init {
+        val saved = session.loadPrefs()
+        _ui.update { it.copy(prefs = saved) }
+        burnIn.setStyle(saved.overlay)
+        burnIn.setEnabled(saved.burnIn)
+        session.setBubbleStyle(saved.overlay)
         // Al empezar la captura se cambia a una escena que la muestre; si no, parece que no funciona.
         viewModelScope.launch {
             session.screenActive.collect { active ->
@@ -82,14 +99,57 @@ class StudioViewModel @Inject constructor(
         }
         viewModelScope.launch {
             accounts.load()
-            accounts.destinations.collect { session.refreshChat(it.filter { d -> d.enabled }) }
+            // El chat lee todas las cuentas, aunque hayas dejado de transmitir a alguna.
+            accounts.destinations.collect { session.refreshChat(it) }
         }
     }
 
     fun selectScene(scene: Scene) {
-        engine.selectScene(scene)
         _ui.update { it.copy(scene = scene) }
+        applyScene()
     }
+
+    private fun applyScene() {
+        val state = _ui.value
+        val p = state.prefs
+        engine.selectScene(
+            state.scene.copy(
+                layers = state.scene.layers.map {
+                    if (it.kind == LayerKind.CAMERA && it.width < 1f) {
+                        it.copy(x = p.cameraX, y = p.cameraY, width = p.cameraSize, height = p.cameraSize)
+                    } else it
+                },
+            ),
+        )
+    }
+
+    private fun updatePrefs(change: (StudioPrefs) -> StudioPrefs) {
+        _ui.update { it.copy(prefs = change(it.prefs)) }
+        session.savePrefs(_ui.value.prefs)
+    }
+
+    /** Desplaza la cámara pequeña; dx/dy son fracciones de la imagen. */
+    fun moveCamera(dx: Float, dy: Float) {
+        updatePrefs {
+            it.copy(
+                cameraX = (it.cameraX + dx).coerceIn(0f, 1f - it.cameraSize),
+                cameraY = (it.cameraY + dy).coerceIn(0f, 1f - it.cameraSize),
+            )
+        }
+        applyScene()
+    }
+
+    fun setCameraSize(size: Float) {
+        updatePrefs {
+            it.copy(cameraSize = size, cameraX = it.cameraX.coerceAtMost(1f - size), cameraY = it.cameraY.coerceAtMost(1f - size))
+        }
+        applyScene()
+    }
+
+    fun setKickChatroom(id: String) = updatePrefs { it.copy(kickChatroom = id.filter(Char::isDigit)) }
+
+    /** Vuelve a conectar los chats (tras cambiar el ID de Kick). */
+    fun reconnectChat() = session.refreshChat(accounts.destinations.value)
 
     fun updateAudio(audio: AudioSettings) {
         engine.updateAudio(audio)
@@ -102,12 +162,13 @@ class StudioViewModel @Inject constructor(
 
     fun setBurnIn(enabled: Boolean) {
         burnIn.setEnabled(enabled)
-        _ui.update { it.copy(burnIn = enabled) }
+        updatePrefs { it.copy(burnIn = enabled) }
     }
 
     fun setOverlayStyle(style: OverlayStyle) {
         burnIn.setStyle(style)
-        _ui.update { it.copy(overlay = style) }
+        session.setBubbleStyle(style)
+        updatePrefs { it.copy(overlay = style) }
     }
 
     fun setBubble(visible: Boolean) {
@@ -115,14 +176,12 @@ class StudioViewModel @Inject constructor(
         _ui.update { it.copy(bubble = shown) }
     }
 
-    fun toggleDestination(d: Destination) = viewModelScope.launch { accounts.setEnabled(d.id, !d.enabled) }
+    fun toggleDestination(d: Destination) = viewModelScope.launch {
+        accounts.setEnabled(d.id, !d.enabled)
+        engine.setTargetActive(d.copy(enabled = !d.enabled), !d.enabled)
+    }
 
     fun toggleLive(live: Boolean) = if (live) session.stopLive() else session.goLive(_ui.value.preset.config.copy(videoKbps = _ui.value.kbps))
-
-    fun sendChat(text: String) = viewModelScope.launch {
-        val failed = chat.send(text)
-        _ui.update { it.copy(notice = if (failed.isEmpty()) null else "No enviado a: ${failed.joinToString { p -> p.label }}") }
-    }
 
     fun requestScreen() = session.requestScreenCapture()
     fun stopScreen() = session.stopScreenCapture()

@@ -14,4 +14,5 @@ dependencies {
     api(project(":core-accounts"))
     api(libs.okhttp) // OkHttpClient aparece en un constructor público
     testImplementation(libs.junit)
+    testImplementation(libs.json) // en el teléfono org.json ya viene con Android
 }

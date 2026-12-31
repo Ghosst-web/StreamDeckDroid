@@ -13,6 +13,10 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import io.streamdeckdroid.accounts.Destination
 import io.streamdeckdroid.accounts.Platform
 import io.streamdeckdroid.chat.ChatAggregatorService
+import io.streamdeckdroid.chat.KickProtocol
+import io.streamdeckdroid.chat.KickPublicChatConnector
+import io.streamdeckdroid.chat.OverlayStyle
+import io.streamdeckdroid.chat.android.KickChannels
 import io.streamdeckdroid.chat.TwitchChatConnector
 import io.streamdeckdroid.chat.android.OkHttpLineSocket
 import io.streamdeckdroid.media.EngineState
@@ -24,6 +28,7 @@ import io.streamdeckdroid.media.android.GlSceneCompositor
 import io.streamdeckdroid.media.android.SurfaceTarget
 import io.streamdeckdroid.overlays.android.ChatBubble
 import io.streamdeckdroid.studio.SessionController
+import io.streamdeckdroid.studio.StudioPrefs
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -53,7 +58,7 @@ class AndroidSessionController @Inject constructor(
         loadStartImage()
     }
 
-    private var chatChannel: String? = null
+    private var chatKey: List<String>? = null
 
     override fun goLive(config: StreamConfig) = StreamingService.goLive(context, config)
     override fun stopLive() = StreamingService.stop(context)
@@ -120,10 +125,51 @@ class AndroidSessionController @Inject constructor(
     }
 
     override fun refreshChat(destinations: List<Destination>) {
-        // Solo chat real. En Twitch el canal es el usuario guardado; si cambia, se reconecta.
-        val channel = destinations.firstOrNull { it.platform == Platform.TWITCH }?.name.orEmpty()
-        if (channel == chatChannel) return
-        chatChannel = channel
-        chat.start(if (channel.isEmpty()) emptyList() else listOf(TwitchChatConnector(OkHttpLineSocket(), channel)))
+        val twitch = destinations.firstOrNull { it.platform == Platform.TWITCH }?.name.orEmpty()
+        val kick = destinations.firstOrNull { it.platform == Platform.KICK }?.name.orEmpty()
+        val manualId = loadPrefs().kickChatroom
+        val key = listOf(twitch, kick, manualId)
+        if (key == chatKey) return
+        chatKey = key
+        chat.start(
+            buildList {
+                if (twitch.isNotEmpty()) add(TwitchChatConnector(OkHttpLineSocket(), twitch))
+                if (kick.isNotEmpty()) {
+                    add(KickPublicChatConnector(OkHttpLineSocket(KickProtocol.URL)) { manualId.toLongOrNull() ?: KickChannels.chatroomId(kick) })
+                }
+            },
+        )
+    }
+
+    override fun setBubbleStyle(style: OverlayStyle) = bubble.setStyle(style)
+
+    private val prefs = context.getSharedPreferences("studio", Context.MODE_PRIVATE)
+
+    override fun loadPrefs(): StudioPrefs {
+        val d = StudioPrefs()
+        val o = d.overlay
+        val settings = context.getSharedPreferences("studio", Context.MODE_PRIVATE)
+        return StudioPrefs(
+            overlay = o.copy(
+                opacity = settings.getFloat("opacity", o.opacity),
+                textSize = settings.getFloat("textSize", o.textSize),
+                autoHideMs = settings.getLong("autoHide", o.autoHideMs),
+                darkTheme = settings.getBoolean("dark", o.darkTheme),
+            ),
+            burnIn = settings.getBoolean("burnIn", d.burnIn),
+            cameraX = settings.getFloat("camX", d.cameraX),
+            cameraY = settings.getFloat("camY", d.cameraY),
+            cameraSize = settings.getFloat("camSize", d.cameraSize),
+            kickChatroom = settings.getString("kickRoom", "").orEmpty(),
+        )
+    }
+
+    override fun savePrefs(prefs: StudioPrefs) {
+        this.prefs.edit()
+            .putFloat("opacity", prefs.overlay.opacity).putFloat("textSize", prefs.overlay.textSize)
+            .putLong("autoHide", prefs.overlay.autoHideMs).putBoolean("dark", prefs.overlay.darkTheme)
+            .putBoolean("burnIn", prefs.burnIn).putFloat("camX", prefs.cameraX).putFloat("camY", prefs.cameraY)
+            .putFloat("camSize", prefs.cameraSize).putString("kickRoom", prefs.kickChatroom)
+            .apply()
     }
 }
