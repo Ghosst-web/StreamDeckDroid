@@ -45,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -57,12 +58,15 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.streamdeckdroid.accounts.Platform
+import io.streamdeckdroid.chat.ChatChannel
+import io.streamdeckdroid.chat.ChatChannels
 import io.streamdeckdroid.chat.ChatMessage
 import io.streamdeckdroid.chat.ConnectorState
 import io.streamdeckdroid.chat.android.platformIcon
@@ -297,16 +301,83 @@ private fun ChatPanel(vm: StudioViewModel, modifier: Modifier) {
     val list = rememberLazyListState()
     LaunchedEffect(messages.lastOrNull()?.id) { if (messages.isNotEmpty()) list.scrollToItem(messages.lastIndex) }
 
+    var editing by rememberSaveable { mutableStateOf(false) }
+
     Column(modifier) {
-        status.filterValues { it == ConnectorState.RETRYING }.keys.forEach { platform ->
-            val hint = if (platform == Platform.KICK) " (revisa el usuario o pon el ID en Ajustes)" else ""
-            Text("${platform.label}: sin conexión, reintentando$hint", color = MaterialTheme.colorScheme.error)
-        }
-        if (messages.isEmpty()) Text("Aquí sale el chat de Twitch y Kick.", style = MaterialTheme.typography.labelMedium)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
-            items(messages, key = { "${it.platform}:${it.id}" }) { ChatLine(it) }
+        TextButton(onClick = { editing = !editing }) { Text(if (editing) "Volver al chat" else "＋ Canales del chat") }
+        if (editing) {
+            Scrolling(Modifier.weight(1f).fillMaxWidth()) { ChannelsPanel(vm) }
+        } else {
+            status.filterValues { it != ConnectorState.CONNECTED }.forEach { (name, state) ->
+                val retry = state == ConnectorState.RETRYING
+                Text(
+                    "$name: ${if (retry) "sin conexión, reintentando" else "conectando…"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (retry) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (messages.isEmpty()) Text("Aquí salen los mensajes de tus canales.", style = MaterialTheme.typography.labelMedium)
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list) {
+                items(messages, key = { "${it.platform}:${it.id}" }) { ChatLine(it) }
+            }
         }
     }
+}
+
+@Composable
+private fun ChannelsPanel(vm: StudioViewModel) {
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    var platform by rememberSaveable { mutableStateOf(Platform.TWITCH) }
+    var target by rememberSaveable { mutableStateOf("") }
+    var room by rememberSaveable { mutableStateOf("") }
+    val youTube = platform == Platform.YOUTUBE
+    val tikTok = platform == Platform.TIKTOK
+
+    Text("Tus cuentas de Twitch y Kick ya se leen solas. Agrega aquí otros canales.", style = MaterialTheme.typography.labelMedium)
+    ui.prefs.channels.forEach { channel ->
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            platformIcon(channel.platform)?.let { Image(painterResource(it), contentDescription = channel.platform.label, Modifier.size(20.dp)) }
+            Text(channel.target, Modifier.weight(1f), maxLines = 1)
+            TextButton(onClick = { vm.removeChannel(channel) }) { Text("Quitar") }
+        }
+    }
+    ChipRow {
+        listOf(Platform.TWITCH, Platform.KICK, Platform.YOUTUBE, Platform.TIKTOK).forEach { p ->
+            FilterChip(platform == p, { platform = p }, { Text(p.label) })
+        }
+    }
+    if (tikTok) {
+        Text("TikTok no ofrece una forma oficial de leer su chat, así que esta app todavía no puede mostrarlo.")
+        return
+    }
+    OutlinedTextField(
+        target, { target = it }, Modifier.fillMaxWidth(), singleLine = true,
+        label = { Text(if (youTube) "Enlace del directo" else "Usuario del canal") },
+    )
+    if (platform == Platform.KICK) {
+        OutlinedTextField(
+            room, { room = it.filter(Char::isDigit) }, Modifier.fillMaxWidth(), singleLine = true,
+            label = { Text("ID de sala (si no conecta)") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        )
+    }
+    if (youTube) {
+        OutlinedTextField(
+            ui.prefs.youTubeKey, vm::setYouTubeKey, Modifier.fillMaxWidth(), singleLine = true,
+            label = { Text("Clave de API de YouTube") },
+            visualTransformation = PasswordVisualTransformation(),
+        )
+    }
+    val valid = target.isNotBlank() &&
+        (!youTube || (ChatChannels.youTubeVideoId(target) != null && ui.prefs.youTubeKey.isNotBlank()))
+    Button(
+        onClick = {
+            vm.addChannel(ChatChannel(platform, target.trim(), if (platform == Platform.KICK) room else ""))
+            target = ""
+            room = ""
+        },
+        enabled = valid,
+    ) { Text("Agregar canal") }
 }
 
 @Composable

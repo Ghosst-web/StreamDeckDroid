@@ -8,6 +8,7 @@ import io.streamdeckdroid.accounts.AccountRepository
 import io.streamdeckdroid.accounts.Destination
 import io.streamdeckdroid.chat.BurnInController
 import io.streamdeckdroid.chat.ChatAggregatorService
+import io.streamdeckdroid.chat.ChatChannel
 import io.streamdeckdroid.chat.OverlayStyle
 import io.streamdeckdroid.media.AudioSettings
 import io.streamdeckdroid.media.DefaultScenes
@@ -52,6 +53,8 @@ data class StudioPrefs(
     val cameraY: Float = 0.73f,
     val cameraSize: Float = 0.25f,
     val kickChatroom: String = "",
+    val channels: List<ChatChannel> = emptyList(),
+    val youTubeKey: String = "",
 )
 
 data class StudioUiState(
@@ -149,7 +152,19 @@ class StudioViewModel @Inject constructor(
 
     fun setKickChatroom(id: String) = updatePrefs { it.copy(kickChatroom = id.filter(Char::isDigit)) }
 
-    /** Vuelve a conectar los chats (tras cambiar el ID de Kick). */
+    fun addChannel(channel: ChatChannel) {
+        updatePrefs { p -> p.copy(channels = p.channels.filterNot { it.key == channel.key } + channel) }
+        reconnectChat()
+    }
+
+    fun removeChannel(channel: ChatChannel) {
+        updatePrefs { p -> p.copy(channels = p.channels - channel) }
+        reconnectChat()
+    }
+
+    fun setYouTubeKey(key: String) = updatePrefs { it.copy(youTubeKey = key.trim()) }
+
+    /** Vuelve a conectar los chats (tras cambiar canales o claves). */
     fun reconnectChat() = session.refreshChat(accounts.destinations.value)
 
     fun updateAudio(audio: AudioSettings) {

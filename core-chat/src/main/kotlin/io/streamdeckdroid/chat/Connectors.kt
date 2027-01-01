@@ -40,22 +40,30 @@ interface YouTubeChatApi {
     suspend fun insert(liveChatId: String, text: String)
 }
 
-class YouTubeChatConnector(private val api: YouTubeChatApi, private val liveChatId: String) : ChatConnector {
+class YouTubeChatConnector(
+    private val api: YouTubeChatApi,
+    override val name: String = "YouTube",
+    private val minPollMs: Long = 10_000,
+    private val liveChatId: suspend () -> String,
+) : ChatConnector {
     override val platform = Platform.YOUTUBE
-    override val canSend = true
+    override val canSend = false // enviar exige iniciar sesión (OAuth)
 
     override fun events(): Flow<ChatEvent> = flow {
+        val chatId = liveChatId()
         var token: String? = null
         while (true) {
-            val page = api.list(liveChatId, token)
+            val page = api.list(chatId, token)
+            emit(ChatEvent.Connected)
             page.messages.forEach { emit(ChatEvent.Message(it)) }
             token = page.nextPageToken
             // Respetar el intervalo del servidor: consultar antes gasta cuota y puede dar error.
-            delay(page.pollingIntervalMs.coerceAtLeast(1_000))
+            // Mínimo de 10 s para no agotar la cuota diaria.
+            delay(page.pollingIntervalMs.coerceAtLeast(minPollMs))
         }
     }
 
-    override suspend fun send(text: String) = api.insert(liveChatId, text)
+    override suspend fun send(text: String) = api.insert(liveChatId(), text)
 }
 
 /**

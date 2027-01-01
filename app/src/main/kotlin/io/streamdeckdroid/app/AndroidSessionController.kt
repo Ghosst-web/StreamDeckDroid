@@ -13,6 +13,11 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import io.streamdeckdroid.accounts.Destination
 import io.streamdeckdroid.accounts.Platform
 import io.streamdeckdroid.chat.ChatAggregatorService
+import io.streamdeckdroid.chat.ChatChannel
+import io.streamdeckdroid.chat.ChatChannels
+import io.streamdeckdroid.chat.ChatConnector
+import io.streamdeckdroid.chat.YouTubeChatConnector
+import io.streamdeckdroid.chat.android.YouTubeDataApi
 import io.streamdeckdroid.chat.KickProtocol
 import io.streamdeckdroid.chat.KickPublicChatConnector
 import io.streamdeckdroid.chat.OverlayStyle
@@ -125,20 +130,30 @@ class AndroidSessionController @Inject constructor(
     }
 
     override fun refreshChat(destinations: List<Destination>) {
-        val twitch = destinations.firstOrNull { it.platform == Platform.TWITCH }?.name.orEmpty()
-        val kick = destinations.firstOrNull { it.platform == Platform.KICK }?.name.orEmpty()
-        val manualId = loadPrefs().kickChatroom
-        val key = listOf(twitch, kick, manualId)
+        val saved = loadPrefs()
+        // Canales añadidos a mano primero; las cuentas de emisión de Twitch y Kick se leen solas.
+        val accounts = destinations.filter { it.platform == Platform.TWITCH || it.platform == Platform.KICK }
+            .map { ChatChannel(it.platform, it.name, if (it.platform == Platform.KICK) saved.kickChatroom else "") }
+        val channels = (saved.channels + accounts).distinctBy { it.key }
+        val key = channels.map { "${it.key}:${it.roomId}" } + saved.youTubeKey
         if (key == chatKey) return
         chatKey = key
-        chat.start(
-            buildList {
-                if (twitch.isNotEmpty()) add(TwitchChatConnector(OkHttpLineSocket(), twitch))
-                if (kick.isNotEmpty()) {
-                    add(KickPublicChatConnector(OkHttpLineSocket(KickProtocol.URL)) { manualId.toLongOrNull() ?: KickChannels.chatroomId(kick) })
-                }
-            },
-        )
+        chat.start(channels.mapNotNull { connector(it, saved.youTubeKey) })
+    }
+
+    private fun connector(channel: ChatChannel, youTubeKey: String): ChatConnector? {
+        val target = channel.target.trim()
+        return when (channel.platform) {
+            Platform.TWITCH -> TwitchChatConnector(OkHttpLineSocket(), target)
+            Platform.KICK -> KickPublicChatConnector(OkHttpLineSocket(KickProtocol.URL), "Kick $target") {
+                channel.roomId.toLongOrNull() ?: KickChannels.chatroomId(target)
+            }
+            Platform.YOUTUBE -> ChatChannels.youTubeVideoId(target)?.takeIf { youTubeKey.isNotEmpty() }?.let { video ->
+                val api = YouTubeDataApi(youTubeKey)
+                YouTubeChatConnector(api, "YouTube") { api.liveChatId(video) }
+            }
+            Platform.TIKTOK, Platform.GENERIC -> null
+        }
     }
 
     override fun setBubbleStyle(style: OverlayStyle) = bubble.setStyle(style)
@@ -161,6 +176,8 @@ class AndroidSessionController @Inject constructor(
             cameraY = settings.getFloat("camY", d.cameraY),
             cameraSize = settings.getFloat("camSize", d.cameraSize),
             kickChatroom = settings.getString("kickRoom", "").orEmpty(),
+            channels = ChatChannels.decode(settings.getString("channels", "").orEmpty()),
+            youTubeKey = settings.getString("ytKey", "").orEmpty(),
         )
     }
 
@@ -170,6 +187,7 @@ class AndroidSessionController @Inject constructor(
             .putLong("autoHide", prefs.overlay.autoHideMs).putBoolean("dark", prefs.overlay.darkTheme)
             .putBoolean("burnIn", prefs.burnIn).putFloat("camX", prefs.cameraX).putFloat("camY", prefs.cameraY)
             .putFloat("camSize", prefs.cameraSize).putString("kickRoom", prefs.kickChatroom)
+            .putString("channels", ChatChannels.encode(prefs.channels)).putString("ytKey", prefs.youTubeKey)
             .apply()
     }
 }

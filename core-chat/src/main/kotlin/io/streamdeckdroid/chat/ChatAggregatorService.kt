@@ -27,8 +27,8 @@ class ChatAggregatorService(
 ) {
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
-    private val _status = MutableStateFlow<Map<Platform, ConnectorState>>(emptyMap())
-    val status: StateFlow<Map<Platform, ConnectorState>> = _status.asStateFlow()
+    private val _status = MutableStateFlow<Map<String, ConnectorState>>(emptyMap())
+    val status: StateFlow<Map<String, ConnectorState>> = _status.asStateFlow()
 
     private val lock = Any() // filtro y comandos no son thread-safe
     @Volatile private var connectors: List<ChatConnector> = emptyList()
@@ -70,11 +70,11 @@ class ChatAggregatorService(
     private suspend fun CoroutineScope.run(connector: ChatConnector) {
         var attempt = 0
         while (isActive) {
-            setStatus(connector.platform, ConnectorState.CONNECTING)
+            setStatus(connector.name, ConnectorState.CONNECTING)
             try {
                 connector.events().collect { event ->
                     attempt = 0
-                    setStatus(connector.platform, ConnectorState.CONNECTED)
+                    setStatus(connector.name, ConnectorState.CONNECTED)
                     handle(connector, event)
                 }
             } catch (e: CancellationException) {
@@ -82,7 +82,7 @@ class ChatAggregatorService(
             } catch (e: Exception) {
                 // Se reintenta abajo; el detalle no se registra para no filtrar tokens.
             }
-            setStatus(connector.platform, ConnectorState.RETRYING)
+            setStatus(connector.name, ConnectorState.RETRYING)
             delay(retryBaseMs * (1L shl attempt.coerceAtMost(5)))
             attempt++
         }
@@ -90,6 +90,7 @@ class ChatAggregatorService(
 
     private fun handle(connector: ChatConnector, event: ChatEvent) {
         when (event) {
+            ChatEvent.Connected -> Unit // el estado ya se actualizó al recibirlo
             is ChatEvent.Deleted -> _messages.update { list ->
                 list.filterNot { it.platform == event.platform && it.id == event.messageId }
             }
@@ -106,5 +107,5 @@ class ChatAggregatorService(
         }
     }
 
-    private fun setStatus(platform: Platform, state: ConnectorState) = _status.update { it + (platform to state) }
+    private fun setStatus(name: String, state: ConnectorState) = _status.update { it + (name to state) }
 }

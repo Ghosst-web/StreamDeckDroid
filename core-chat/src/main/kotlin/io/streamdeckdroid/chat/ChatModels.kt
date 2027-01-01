@@ -15,6 +15,8 @@ data class ChatMessage(
 )
 
 sealed interface ChatEvent {
+    /** El canal quedó conectado, aunque todavía no haya mensajes. */
+    data object Connected : ChatEvent
     data class Message(val message: ChatMessage) : ChatEvent
     data class Deleted(val platform: Platform, val messageId: String) : ChatEvent
 }
@@ -23,6 +25,8 @@ sealed interface ChatEvent {
 interface ChatConnector {
     val platform: Platform
     val canSend: Boolean
+    /** Nombre para mostrar el estado de cada canal. */
+    val name: String get() = platform.label
     fun events(): Flow<ChatEvent>
     suspend fun send(text: String)
 }

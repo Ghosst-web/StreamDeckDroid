@@ -53,6 +53,7 @@ class TwitchChatConnector(
     private val channel = channel.trim().removePrefix("#").lowercase()
     override val platform = Platform.TWITCH
     override val canSend = oauthToken != null && login != null
+    override val name get() = "Twitch $channel"
 
     override fun events(): Flow<ChatEvent> = flow {
         socket.lines { send ->
@@ -66,6 +67,7 @@ class TwitchChatConnector(
             send("JOIN #$channel")
         }.collect { line ->
             if (line.startsWith("PING")) socket.send("PONG" + line.removePrefix("PING"))
+            else if (" 366 " in line) emit(ChatEvent.Connected) // fin de la lista: ya está dentro del canal
             else TwitchIrcParser.parse(line, System.currentTimeMillis())?.let { emit(it) }
         }
     }

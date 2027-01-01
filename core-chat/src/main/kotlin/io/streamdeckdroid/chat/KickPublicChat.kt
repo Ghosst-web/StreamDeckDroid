@@ -45,7 +45,11 @@ object KickProtocol {
     }.getOrNull()
 }
 
-class KickPublicChatConnector(private val socket: LineSocket, private val chatroomId: suspend () -> Long) : ChatConnector {
+class KickPublicChatConnector(
+    private val socket: LineSocket,
+    override val name: String = "Kick",
+    private val chatroomId: suspend () -> Long,
+) : ChatConnector {
     override val platform = Platform.KICK
     override val canSend = false
 
@@ -55,6 +59,7 @@ class KickPublicChatConnector(private val socket: LineSocket, private val chatro
             when (KickProtocol.eventName(frame)) {
                 "pusher:connection_established" -> socket.send(KickProtocol.subscribe(id))
                 "pusher:ping" -> socket.send("{\"event\":\"pusher:pong\",\"data\":{}}")
+                "pusher_internal:subscription_succeeded" -> emit(ChatEvent.Connected)
                 "pusher:error" -> throw IOException("Kick rechazó la conexión")
                 else -> KickProtocol.parse(frame, System.currentTimeMillis())?.let { emit(it) }
             }
