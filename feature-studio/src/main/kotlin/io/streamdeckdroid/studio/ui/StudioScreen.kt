@@ -173,7 +173,11 @@ private fun WebChatPanel(vm: StudioViewModel) {
     val valid = WebChatConfig.isValidUrl(url.trim())
 
     Text("Pega el enlace de tu chat, igual que en una fuente de navegador de OBS.", style = MaterialTheme.typography.labelMedium)
-    OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Enlace (https://…)") })
+    OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Enlace (https://… o local)") })
+    if (url.isNotBlank() && !valid) Text("Enlace no válido: usa https://, o http:// solo para direcciones de tu red.", color = MaterialTheme.colorScheme.error)
+    if ("127.0.0.1" in url || "localhost" in url) {
+        Text("127.0.0.1 es este mismo teléfono. Si el chat corre en tu PC, cambia ese número por la IP de la PC.", style = MaterialTheme.typography.labelSmall)
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(onClick = { vm.setWebChat(web.copy(url = url.trim())) }, enabled = valid && url.trim() != web.url) { Text("Guardar enlace") }
         TextButton(onClick = vm::reloadWebChat, enabled = web.active) { Text("Recargar") }

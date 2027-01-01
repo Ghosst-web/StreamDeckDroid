@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Permite el chat web local por http. La app solo acepta http para direcciones de la red local. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

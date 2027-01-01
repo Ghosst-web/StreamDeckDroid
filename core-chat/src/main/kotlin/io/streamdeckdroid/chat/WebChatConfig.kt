@@ -17,6 +17,19 @@ data class WebChatConfig(
     val y: Float get() = if (bottom) 0.98f - size else 0.02f
 
     companion object {
-        fun isValidUrl(url: String) = url.startsWith("https://") && url.length > 12 && url.none(Char::isWhitespace)
+        /** https siempre; http (sin cifrar) solo dentro del teléfono o de la red de casa. */
+        fun isValidUrl(url: String): Boolean {
+            val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
+            val host = uri.host ?: return false
+            return when (uri.scheme?.lowercase()) {
+                "https" -> true
+                "http" -> isLocal(host.lowercase())
+                else -> false
+            }
+        }
+
+        private val PRIVATE_IP = Regex("(127|10)(\\.\\d{1,3}){3}|192\\.168(\\.\\d{1,3}){2}|172\\.(1[6-9]|2\\d|3[01])(\\.\\d{1,3}){2}")
+
+        private fun isLocal(host: String) = host == "localhost" || host.endsWith(".local") || PRIVATE_IP.matches(host)
     }
 }
