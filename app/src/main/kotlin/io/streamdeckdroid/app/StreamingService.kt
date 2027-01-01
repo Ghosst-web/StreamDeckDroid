@@ -38,6 +38,7 @@ class StreamingService : Service() {
     @Inject lateinit var engine: StreamEngine
     @Inject lateinit var accounts: AccountRepository
     @Inject lateinit var capture: CaptureController
+    @Inject lateinit var session: AndroidSessionController
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var thermalJob: Job? = null
@@ -50,6 +51,7 @@ class StreamingService : Service() {
             ACTION_SCREEN -> startScreen(intent)
             ACTION_LIVE -> goLive(intent)
             ACTION_STOP -> shutdown()
+            ACTION_CONTROLS -> session.setControls(!session.controlsVisible.value)
             else -> stopSelf()
         }
         // No reiniciar solo: el consentimiento de captura no sobrevive a la muerte del proceso.
@@ -115,11 +117,13 @@ class StreamingService : Service() {
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel(CHANNEL, "Directo", NotificationManager.IMPORTANCE_LOW))
         val stop = PendingIntent.getService(this, 0, Intent(this, StreamingService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
+        val controls = PendingIntent.getService(this, 1, Intent(this, StreamingService::class.java).setAction(ACTION_CONTROLS), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.presence_video_online)
             .setContentTitle("GUSSTREAM activo")
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Detener", stop).build())
+            .addAction(Notification.Action.Builder(null, "Botón flotante", controls).build())
             .build()
     }
 
@@ -140,6 +144,7 @@ class StreamingService : Service() {
     companion object {
         private const val ACTION_LIVE = "live"
         private const val ACTION_STOP = "stop"
+        private const val ACTION_CONTROLS = "controls"
         private const val ACTION_SCREEN = "screen"
         private const val EXTRA_DATA = "projection"
         private const val CHANNEL = "live"

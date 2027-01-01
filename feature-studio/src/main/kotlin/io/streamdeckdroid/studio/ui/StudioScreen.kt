@@ -140,6 +140,7 @@ private fun Controls(vm: StudioViewModel) {
     val targets by vm.targets.collectAsStateWithLifecycle()
     val screenActive by vm.screenActive.collectAsStateWithLifecycle()
     val screenError by vm.screenError.collectAsStateWithLifecycle()
+    val floating by vm.controlsVisible.collectAsStateWithLifecycle()
     val live = status.state == EngineState.LIVE || status.state == EngineState.STARTING
 
     ChipRow {
@@ -159,10 +160,14 @@ private fun Controls(vm: StudioViewModel) {
             modifier = Modifier.weight(1f).height(56.dp),
             colors = ButtonDefaults.buttonColors(containerColor = if (live) Color(0xFFB3261E) else MaterialTheme.colorScheme.primary),
         ) { Text(if (live) "DETENER" else "TRANSMITIR", style = MaterialTheme.typography.titleLarge) }
+        if (status.state == EngineState.LIVE) {
+            FilledTonalButton(onClick = { vm.setPaused(!status.paused) }) { Text(if (status.paused) "Reanudar" else "Pausar") }
+        }
         FilledTonalButton(onClick = { if (screenActive) vm.stopScreen() else vm.requestScreen() }) {
             Text(if (screenActive) "Quitar pantalla" else "Capturar pantalla")
         }
     }
+    FilterChip(floating, { vm.setControls(!floating) }, { Text("Botón flotante") })
 }
 
 @Composable

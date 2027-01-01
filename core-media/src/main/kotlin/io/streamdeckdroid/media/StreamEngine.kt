@@ -15,6 +15,7 @@ data class EngineStatus(
     val effectiveFps: Int = 0,
     val thermalStatus: Int = 0,
     val error: String? = null,
+    val paused: Boolean = false,
 )
 
 interface StreamEngine {
@@ -23,6 +24,8 @@ interface StreamEngine {
     val audioLevels: StateFlow<Map<AudioSourceId, Float>>
     fun start(config: StreamConfig, destinations: List<Destination>)
     fun stop()
+    /** Mantiene la conexión, pero emite la pantalla de pausa y sin sonido. */
+    fun setPaused(paused: Boolean)
     /** Conecta o corta un destino sin detener el resto del directo. */
     fun setTargetActive(destination: Destination, active: Boolean)
     fun selectScene(scene: Scene)
@@ -43,6 +46,9 @@ class DefaultStreamEngine(
     override val targets = multiTarget.status
     override val audioLevels = audio.levels
     private var lastThermal = 0
+    // Lo que el usuario tiene elegido; se restaura al salir de la pausa.
+    private var scene = DefaultScenes.all.first()
+    private var audioSettings = AudioSettings()
 
     @Synchronized
     override fun start(config: StreamConfig, destinations: List<Destination>) {
@@ -76,7 +82,18 @@ class DefaultStreamEngine(
     }
 
     @Synchronized
+    override fun setPaused(paused: Boolean) {
+        if (_status.value.state != EngineState.LIVE || _status.value.paused == paused) return
+        _status.update { it.copy(paused = paused) }
+        compositor.setScene(if (paused) DefaultScenes.paused else scene)
+        audio.update(if (paused) silenced(audioSettings) else audioSettings)
+    }
+
+    private fun silenced(settings: AudioSettings) = settings.copy(micMuted = true, internalMuted = true, monitor = false)
+
+    @Synchronized
     override fun stop() {
+        setPaused(false)
         release()
         _status.value = EngineStatus(thermalStatus = lastThermal)
     }
@@ -89,9 +106,17 @@ class DefaultStreamEngine(
         multiTarget.stopAll()
     }
 
-    override fun selectScene(scene: Scene) = compositor.setScene(scene)
+    @Synchronized
+    override fun selectScene(scene: Scene) {
+        this.scene = scene
+        if (!_status.value.paused) compositor.setScene(scene)
+    }
 
-    override fun updateAudio(settings: AudioSettings) = audio.update(settings)
+    @Synchronized
+    override fun updateAudio(settings: AudioSettings) {
+        audioSettings = settings
+        audio.update(if (_status.value.paused) silenced(settings) else settings)
+    }
 
     @Synchronized
     override fun onThermalStatus(thermalStatus: Int, nowMs: Long) {

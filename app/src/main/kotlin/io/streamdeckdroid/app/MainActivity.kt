@@ -79,11 +79,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        session.appVisible = true
         startCameraIfAllowed()
     }
 
     override fun onStop() {
         super.onStop()
+        session.appVisible = false
         // Sin directo activo se libera la cámara al salir.
         if (!isChangingConfigurations && engine.status.value.state != EngineState.LIVE) capture.stopCamera()
     }

@@ -87,6 +87,50 @@ class MediaLogicTest {
         assertEquals(0, quiet.sumOf { it.toInt() })
     }
 
+    @Test fun `pausar muestra la pantalla de pausa, silencia y luego restaura`() = withScope { scope ->
+        var shown = ""
+        var heard = AudioSettings()
+        val encoder = object : EncoderPipeline {
+            override fun prepare(config: StreamConfig) = object : RenderTarget {}
+            override fun start(sink: PacketSink) = Unit
+            override fun setVideoBitrate(kbps: Int) = Unit
+            override fun requestKeyframe() = Unit
+            override fun stop() = Unit
+        }
+        val compositor = object : SceneCompositor {
+            override fun setScene(scene: Scene) { shown = scene.id }
+            override fun setEncoderOutput(target: RenderTarget?, config: StreamConfig?) = Unit
+            override fun setPreviewOutput(target: RenderTarget?) = Unit
+            override fun setFrameRate(fps: Int) = Unit
+            override fun setOverlayImage(layerId: String, image: OverlayImage?) = Unit
+            override fun release() = Unit
+        }
+        val audio = object : AudioPipeline {
+            override val levels = MutableStateFlow(emptyMap<AudioSourceId, Float>())
+            override fun update(settings: AudioSettings) { heard = settings }
+            override fun start(config: StreamConfig, sink: PacketSink) = Unit
+            override fun stop() = Unit
+        }
+        val engine = DefaultStreamEngine(encoder, compositor, audio, MultiTargetManager(scope, { FakeTransport() }))
+        engine.setPaused(true)
+        assertEquals(false, engine.status.value.paused)
+        engine.start(config, listOf(dest("a")))
+        engine.setPaused(true)
+        assertEquals("paused", shown)
+        assertTrue(heard.micMuted && heard.internalMuted)
+        engine.selectScene(DefaultScenes.all[1])
+        engine.updateAudio(AudioSettings(micGain = 0.5f))
+        assertEquals("paused", shown)
+        assertTrue(heard.micMuted)
+        engine.setPaused(false)
+        assertEquals(DefaultScenes.all[1].id, shown)
+        assertEquals(AudioSettings(micGain = 0.5f), heard)
+        engine.setPaused(true)
+        engine.stop()
+        assertEquals(false, engine.status.value.paused)
+        assertEquals(DefaultScenes.all[1].id, shown)
+    }
+
     @Test fun `el motor arranca, aplica calor y para`() = withScope { scope ->
         val calls = mutableListOf<String>()
         val encoder = object : EncoderPipeline {

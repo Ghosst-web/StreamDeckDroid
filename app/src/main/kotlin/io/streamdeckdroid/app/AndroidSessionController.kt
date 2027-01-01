@@ -9,6 +9,9 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.view.Surface
+import android.widget.Toast
+import android.Manifest
+import android.content.pm.PackageManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.streamdeckdroid.accounts.Destination
 import io.streamdeckdroid.accounts.Platform
@@ -33,6 +36,8 @@ import io.streamdeckdroid.media.android.CaptureController
 import io.streamdeckdroid.media.android.GlSceneCompositor
 import io.streamdeckdroid.media.android.SurfaceTarget
 import io.streamdeckdroid.overlays.android.ChatBubble
+import io.streamdeckdroid.overlays.android.LiveControls
+import io.streamdeckdroid.media.Preset
 import io.streamdeckdroid.overlays.android.WebChatOverlay
 import io.streamdeckdroid.studio.SessionController
 import io.streamdeckdroid.studio.StudioPrefs
@@ -42,6 +47,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
 
@@ -61,8 +67,56 @@ class AndroidSessionController @Inject constructor(
     override val screenError = capture.screenError.asStateFlow()
     private val startFile = File(context.filesDir, "start.jpg")
 
+    private var streamConfig = Preset.P720_30.config
+    /** La actualiza MainActivity; sin la app a la vista se suelta la cámara al detener. */
+    var appVisible = false
+    private val _controlsVisible = MutableStateFlow(false)
+    override val controlsVisible = _controlsVisible.asStateFlow()
+    private val controls = LiveControls(
+        context,
+        onStart = {
+            context.startActivity(Intent(context, StartLiveActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        },
+        onPause = engine::setPaused,
+        onStop = {
+            stopLive()
+            if (!appVisible) capture.stopCamera()
+        },
+        onHide = { _controlsVisible.value = false },
+    )
+
     init {
         loadStartImage()
+        scope.launch(Dispatchers.Main) {
+            var previous = engine.status.value.state
+            engine.status.collect { status ->
+                controls.update(status.state == EngineState.LIVE || status.state == EngineState.STARTING, status.paused)
+                // Con el botón flotante no se ve la app: el error se avisa por encima.
+                if (status.state == EngineState.ERROR && previous != EngineState.ERROR && !appVisible) {
+                    Toast.makeText(context, status.error.orEmpty(), Toast.LENGTH_LONG).show()
+                }
+                previous = status.state
+            }
+        }
+    }
+
+    override fun setStreamConfig(config: StreamConfig) { streamConfig = config }
+
+    override fun setPaused(paused: Boolean) = engine.setPaused(paused)
+
+    override fun setControls(visible: Boolean): Boolean {
+        if (visible && !controls.canShow()) {
+            openOverlaySettings()
+            return false
+        }
+        if (visible) controls.show() else controls.hide()
+        _controlsVisible.value = visible
+        return visible
+    }
+
+    fun startFromControls() {
+        if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) capture.startCamera()
+        goLive(streamConfig)
     }
 
     private var chatKey: List<String>? = null

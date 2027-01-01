@@ -30,6 +30,12 @@ import kotlinx.coroutines.launch
 interface SessionController {
     fun goLive(config: StreamConfig)
     fun stopLive()
+    fun setPaused(paused: Boolean)
+    /** Calidad que usará "Iniciar" en el botón flotante. */
+    fun setStreamConfig(config: StreamConfig)
+    val controlsVisible: StateFlow<Boolean>
+    /** Devuelve si el botón flotante quedó visible. */
+    fun setControls(visible: Boolean): Boolean
     fun requestScreenCapture()
     fun stopScreenCapture()
     val screenActive: StateFlow<Boolean>
@@ -92,6 +98,7 @@ class StudioViewModel @Inject constructor(
     val chatStatus = chat.status
     val screenActive = session.screenActive
     val screenError = session.screenError
+    val controlsVisible = session.controlsVisible
 
     init {
         val saved = session.loadPrefs()
@@ -192,8 +199,13 @@ class StudioViewModel @Inject constructor(
         _ui.update { it.copy(audio = audio) }
     }
 
-    fun selectPreset(preset: Preset, kbps: Int = preset.config.videoKbps) =
+    fun selectPreset(preset: Preset, kbps: Int = preset.config.videoKbps) {
         _ui.update { it.copy(preset = preset, kbps = kbps) }
+        session.setStreamConfig(preset.config.copy(videoKbps = kbps))
+    }
+
+    fun setPaused(paused: Boolean) = session.setPaused(paused)
+    fun setControls(visible: Boolean) { session.setControls(visible) }
     fun toggleChat() = _ui.update { it.copy(chatOpen = !it.chatOpen) }
 
     fun setBurnIn(enabled: Boolean) {
