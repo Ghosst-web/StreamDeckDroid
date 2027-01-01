@@ -37,7 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -69,6 +69,7 @@ import io.streamdeckdroid.chat.ChatChannel
 import io.streamdeckdroid.chat.ChatChannels
 import io.streamdeckdroid.chat.ChatMessage
 import io.streamdeckdroid.chat.ConnectorState
+import io.streamdeckdroid.chat.WebChatConfig
 import io.streamdeckdroid.chat.android.platformIcon
 import io.streamdeckdroid.media.AudioSourceId
 import io.streamdeckdroid.media.DefaultScenes
@@ -78,7 +79,7 @@ import io.streamdeckdroid.media.Preset
 import io.streamdeckdroid.media.TargetState
 import io.streamdeckdroid.studio.StudioViewModel
 
-private val TABS = listOf("Chat", "Cuentas", "Audio", "Ajustes")
+private val TABS = listOf("Chat", "Chat web", "Cuentas", "Audio", "Ajustes")
 
 @Composable
 fun StudioScreen(
@@ -95,14 +96,15 @@ fun StudioScreen(
     val preview = remember(vm) { movableContentOf<Modifier> { Preview(vm, it) } }
 
     val panel: @Composable ColumnScope.() -> Unit = {
-        TabRow(selectedTabIndex = tab) {
+        ScrollableTabRow(selectedTabIndex = tab, edgePadding = 0.dp) {
             TABS.forEachIndexed { i, title -> Tab(tab == i, onClick = { tab = i }, text = { Text(title, maxLines = 1) }) }
         }
         val body = Modifier.weight(1f).fillMaxWidth().padding(8.dp)
         when (tab) {
             0 -> ChatPanel(vm, body)
-            1 -> Scrolling(body) { AccountsPanel(vm, onManageAccounts) }
-            2 -> Scrolling(body) { AudioPanel(vm) }
+            1 -> Scrolling(body) { WebChatPanel(vm) }
+            2 -> Scrolling(body) { AccountsPanel(vm, onManageAccounts) }
+            3 -> Scrolling(body) { AudioPanel(vm) }
             else -> Scrolling(body) { SettingsPanel(vm) }
         }
     }
@@ -160,6 +162,44 @@ private fun Controls(vm: StudioViewModel) {
         FilledTonalButton(onClick = { if (screenActive) vm.stopScreen() else vm.requestScreen() }) {
             Text(if (screenActive) "Quitar pantalla" else "Capturar pantalla")
         }
+    }
+}
+
+@Composable
+private fun WebChatPanel(vm: StudioViewModel) {
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    val web = ui.prefs.web
+    var url by rememberSaveable { mutableStateOf(web.url) }
+    val valid = WebChatConfig.isValidUrl(url.trim())
+
+    Text("Pega el enlace de tu chat, igual que en una fuente de navegador de OBS.", style = MaterialTheme.typography.labelMedium)
+    OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Enlace (https://…)") })
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { vm.setWebChat(web.copy(url = url.trim())) }, enabled = valid && url.trim() != web.url) { Text("Guardar enlace") }
+        TextButton(onClick = vm::reloadWebChat, enabled = web.active) { Text("Recargar") }
+    }
+    val saved = WebChatConfig.isValidUrl(web.url)
+    ChipRow {
+        FilterChip(web.floating, { vm.setWebChat(web.copy(floating = !web.floating)) }, { Text("Ventana flotante") }, enabled = saved)
+        FilterChip(web.inStream, { vm.setWebChat(web.copy(inStream = !web.inStream)) }, { Text("Mostrar en el directo") }, enabled = saved)
+    }
+    Text(
+        "La primera vez, Android pide el permiso «mostrar sobre otras apps»; actívalo y vuelve a tocar el botón. " +
+            "Si capturas la pantalla, usa solo una de las dos opciones para que el chat no salga doble.",
+        style = MaterialTheme.typography.labelSmall,
+    )
+    Text("Tamaño")
+    Slider(web.size, { vm.setWebChat(web.copy(size = it)) }, valueRange = 0.3f..0.9f)
+    Text("Letra: ${web.textZoom} %")
+    Slider(web.textZoom.toFloat(), { vm.setWebChat(web.copy(textZoom = it.toInt())) }, valueRange = 60f..250f)
+    Text(if (web.background < 0.02f) "Fondo: transparente" else "Fondo: ${(web.background * 100).toInt()} %")
+    Slider(web.background, { vm.setWebChat(web.copy(background = it)) })
+    Text("Posición en el directo")
+    ChipRow {
+        FilterChip(!web.right && !web.bottom, { vm.setWebChat(web.copy(right = false, bottom = false)) }, { Text("Arriba izq.") })
+        FilterChip(web.right && !web.bottom, { vm.setWebChat(web.copy(right = true, bottom = false)) }, { Text("Arriba der.") })
+        FilterChip(!web.right && web.bottom, { vm.setWebChat(web.copy(right = false, bottom = true)) }, { Text("Abajo izq.") })
+        FilterChip(web.right && web.bottom, { vm.setWebChat(web.copy(right = true, bottom = true)) }, { Text("Abajo der.") })
     }
 }
 

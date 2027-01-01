@@ -21,6 +21,7 @@ import io.streamdeckdroid.chat.android.YouTubeDataApi
 import io.streamdeckdroid.chat.KickProtocol
 import io.streamdeckdroid.chat.KickPublicChatConnector
 import io.streamdeckdroid.chat.OverlayStyle
+import io.streamdeckdroid.chat.WebChatConfig
 import io.streamdeckdroid.chat.android.KickChannels
 import io.streamdeckdroid.chat.TwitchChatConnector
 import io.streamdeckdroid.chat.android.OkHttpLineSocket
@@ -32,6 +33,7 @@ import io.streamdeckdroid.media.android.CaptureController
 import io.streamdeckdroid.media.android.GlSceneCompositor
 import io.streamdeckdroid.media.android.SurfaceTarget
 import io.streamdeckdroid.overlays.android.ChatBubble
+import io.streamdeckdroid.overlays.android.WebChatOverlay
 import io.streamdeckdroid.studio.SessionController
 import io.streamdeckdroid.studio.StudioPrefs
 import java.io.File
@@ -156,6 +158,26 @@ class AndroidSessionController @Inject constructor(
         }
     }
 
+    private val webChat = WebChatOverlay(context, compositor)
+
+    override fun setWebChat(config: WebChatConfig, askPermission: Boolean): Boolean {
+        if (config.active && !webChat.canShow()) {
+            if (askPermission) openOverlaySettings()
+            return false
+        }
+        webChat.apply(config)
+        return true
+    }
+
+    override fun reloadWebChat() = webChat.reload()
+
+    private fun openOverlaySettings() {
+        context.startActivity(
+            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+
     override fun setBubbleStyle(style: OverlayStyle) = bubble.setStyle(style)
 
     private val prefs = context.getSharedPreferences("studio", Context.MODE_PRIVATE)
@@ -178,6 +200,16 @@ class AndroidSessionController @Inject constructor(
             kickChatroom = settings.getString("kickRoom", "").orEmpty(),
             channels = ChatChannels.decode(settings.getString("channels", "").orEmpty()),
             youTubeKey = settings.getString("ytKey", "").orEmpty(),
+            web = WebChatConfig(
+                url = settings.getString("webUrl", "").orEmpty(),
+                floating = settings.getBoolean("webFloating", false),
+                inStream = settings.getBoolean("webStream", false),
+                size = settings.getFloat("webSize", 0.6f),
+                textZoom = settings.getInt("webZoom", 100),
+                background = settings.getFloat("webBg", 0f),
+                right = settings.getBoolean("webRight", false),
+                bottom = settings.getBoolean("webBottom", true),
+            ),
         )
     }
 
@@ -188,6 +220,10 @@ class AndroidSessionController @Inject constructor(
             .putBoolean("burnIn", prefs.burnIn).putFloat("camX", prefs.cameraX).putFloat("camY", prefs.cameraY)
             .putFloat("camSize", prefs.cameraSize).putString("kickRoom", prefs.kickChatroom)
             .putString("channels", ChatChannels.encode(prefs.channels)).putString("ytKey", prefs.youTubeKey)
+            .putString("webUrl", prefs.web.url).putBoolean("webFloating", prefs.web.floating)
+            .putBoolean("webStream", prefs.web.inStream).putFloat("webSize", prefs.web.size)
+            .putInt("webZoom", prefs.web.textZoom).putFloat("webBg", prefs.web.background)
+            .putBoolean("webRight", prefs.web.right).putBoolean("webBottom", prefs.web.bottom)
             .apply()
     }
 }
