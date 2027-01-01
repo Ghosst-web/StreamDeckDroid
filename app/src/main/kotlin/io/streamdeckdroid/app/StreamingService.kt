@@ -68,7 +68,8 @@ class StreamingService : Service() {
             val data = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_DATA, Intent::class.java)
             else @Suppress("DEPRECATION") intent.getParcelableExtra<Intent>(EXTRA_DATA)
             val manager = getSystemService(MediaProjectionManager::class.java)
-            capture.startScreen(checkNotNull(manager.getMediaProjection(Activity.RESULT_OK, checkNotNull(data))))
+            val token = checkNotNull(manager.getMediaProjection(Activity.RESULT_OK, checkNotNull(data)))
+            if (session.verticalVideo) capture.startScreen(token, width = 720, height = 1280) else capture.startScreen(token)
         }.onFailure { capture.screenError.value = "No se pudo capturar la pantalla (${it.javaClass.simpleName})" }
     }
 

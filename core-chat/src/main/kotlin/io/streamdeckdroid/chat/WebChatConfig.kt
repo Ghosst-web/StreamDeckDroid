@@ -1,6 +1,12 @@
 package io.streamdeckdroid.chat
 
-/** Chat web como la "fuente de navegador" de OBS. [size] es la altura relativa al video. */
+/** Las dos "fuentes de navegador": el chat y las alertas (seguidores, donaciones). */
+enum class WebSlot(val layerId: String) { CHAT("webchat"), ALERTS("alerts") }
+
+/** Posición y tamaño en fracciones (0..1) del video. */
+data class WebBox(val x: Float, val y: Float, val width: Float, val height: Float)
+
+/** Como la "fuente de navegador" de OBS. [size] es la altura relativa al lado corto del video. */
 data class WebChatConfig(
     val url: String = "",
     val floating: Boolean = false,
@@ -10,11 +16,28 @@ data class WebChatConfig(
     val background: Float = 0f,
     val right: Boolean = false,
     val bottom: Boolean = true,
+    /** Ancho / alto del cuadro en píxeles. */
+    val ratio: Float = 0.8f,
+    val center: Boolean = false,
+    val middle: Boolean = false,
 ) {
     val active: Boolean get() = (floating || inStream) && isValidUrl(url)
-    val width: Float get() = size * 0.45f
-    val x: Float get() = if (right) 0.98f - width else 0.02f
-    val y: Float get() = if (bottom) 0.98f - size else 0.02f
+    fun box(vertical: Boolean): WebBox {
+        val videoWidth = if (vertical) 720f else 1280f
+        val videoHeight = if (vertical) 1280f else 720f
+        var h = size * 720f
+        var w = h * ratio
+        val maxWidth = videoWidth * 0.96f
+        if (w > maxWidth) {
+            h *= maxWidth / w
+            w = maxWidth
+        }
+        val width = w / videoWidth
+        val height = h / videoHeight
+        val x = if (center) (1f - width) / 2f else if (right) 0.98f - width else 0.02f
+        val y = if (middle) (1f - height) / 2f else if (bottom) 0.98f - height else 0.02f
+        return WebBox(x, y, width, height)
+    }
 
     companion object {
         /** https siempre; http (sin cifrar) solo dentro del teléfono o de la red de casa. */

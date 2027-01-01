@@ -85,7 +85,8 @@ class DefaultStreamEngine(
     override fun setPaused(paused: Boolean) {
         if (_status.value.state != EngineState.LIVE || _status.value.paused == paused) return
         _status.update { it.copy(paused = paused) }
-        compositor.setScene(if (paused) DefaultScenes.paused else scene)
+        val vertical = _status.value.config?.let { it.height > it.width } == true
+        compositor.setScene(if (paused) DefaultScenes.paused.oriented(vertical) else scene)
         audio.update(if (paused) silenced(audioSettings) else audioSettings)
     }
 

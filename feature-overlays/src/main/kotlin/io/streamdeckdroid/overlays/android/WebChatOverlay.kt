@@ -25,7 +25,14 @@ import io.streamdeckdroid.media.android.BitmapImage
  * Sigue adjunto (invisible) cuando solo va en el directo, para que la página no se detenga.
  * Usar solo desde el hilo principal.
  */
-class WebChatOverlay(private val context: Context, private val compositor: SceneCompositor) {
+class WebChatOverlay(
+    private val context: Context,
+    private val compositor: SceneCompositor,
+    private val layerId: String,
+    /** Cada cuánto se copia al video; las alertas animadas necesitan ir más rápido. */
+    private val frameMs: Long,
+    private val startY: Int,
+) {
     private val windows = context.getSystemService(WindowManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
     private var web: WebView? = null
@@ -47,19 +54,20 @@ class WebChatOverlay(private val context: Context, private val compositor: Scene
                 canvas.translate(-view.scrollX.toFloat(), -view.scrollY.toFloat())
                 view.draw(canvas)
             }
-            compositor.setOverlayImage(LAYER, BitmapImage(target))
-            handler.postDelayed(this, 200)
+            compositor.setOverlayImage(layerId, BitmapImage(target))
+            handler.postDelayed(this, frameMs)
         }
     }
 
-    fun apply(next: WebChatConfig) {
+    fun apply(next: WebChatConfig, vertical: Boolean) {
         val previous = config
         config = next
         handler.removeCallbacks(copy)
         if (!next.active || !canShow()) return close()
 
-        val width = (next.width * 1280).toInt()
-        val height = (next.size * 720).toInt()
+        val box = next.box(vertical)
+        val width = (box.width * if (vertical) 720 else 1280).toInt()
+        val height = (box.height * if (vertical) 1280 else 720).toInt()
         val view = web ?: create(width, height)
         view.settings.textZoom = next.textZoom
         view.setBackgroundColor(backgroundColor())
@@ -76,7 +84,7 @@ class WebChatOverlay(private val context: Context, private val compositor: Scene
         if (bitmap?.width != width || bitmap?.height != height) {
             bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         }
-        if (next.inStream) handler.post(copy) else compositor.setOverlayImage(LAYER, null)
+        if (next.inStream) handler.post(copy) else compositor.setOverlayImage(layerId, null)
     }
 
     fun reload() { web?.reload() }
@@ -90,7 +98,7 @@ class WebChatOverlay(private val context: Context, private val compositor: Scene
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
             settings.allowContentAccess = false
-            settings.mediaPlaybackRequiresUserGesture = true
+            settings.mediaPlaybackRequiresUserGesture = false // las alertas suenan solas
             setInitialScale(100)
             setLayerType(View.LAYER_TYPE_SOFTWARE, null) // permite copiarlo a un bitmap
             webViewClient = object : WebViewClient() {
@@ -108,17 +116,17 @@ class WebChatOverlay(private val context: Context, private val compositor: Scene
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT,
-        ).apply { gravity = Gravity.TOP or Gravity.START; x = 24; y = 160 }
+        ).apply { gravity = Gravity.TOP or Gravity.START; x = 24; y = this@WebChatOverlay.startY }
         var downX = 0f
         var downY = 0f
-        var startX = 0
-        var startY = 0
+        var originX = 0
+        var originY = 0
         view.setOnTouchListener { v, e ->
             when (e.action) {
-                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; startX = p.x; startY = p.y }
+                MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; originX = p.x; originY = p.y }
                 MotionEvent.ACTION_MOVE -> {
-                    p.x = startX + (e.rawX - downX).toInt()
-                    p.y = startY + (e.rawY - downY).toInt()
+                    p.x = originX + (e.rawX - downX).toInt()
+                    p.y = originY + (e.rawY - downY).toInt()
                     windows.updateViewLayout(v, p)
                 }
             }
@@ -131,12 +139,10 @@ class WebChatOverlay(private val context: Context, private val compositor: Scene
     }
 
     private fun close() {
-        compositor.setOverlayImage(LAYER, null)
+        compositor.setOverlayImage(layerId, null)
         web?.let { runCatching { windows.removeView(it) }; it.destroy() }
         web = null
         params = null
         bitmap = null
     }
-
-    companion object { const val LAYER = "webchat" }
 }

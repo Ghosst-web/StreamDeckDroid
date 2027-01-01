@@ -25,6 +25,9 @@ import io.streamdeckdroid.chat.KickProtocol
 import io.streamdeckdroid.chat.KickPublicChatConnector
 import io.streamdeckdroid.chat.OverlayStyle
 import io.streamdeckdroid.chat.WebChatConfig
+import io.streamdeckdroid.chat.WebSlot
+import io.streamdeckdroid.media.oriented
+import android.content.SharedPreferences
 import io.streamdeckdroid.chat.android.KickChannels
 import io.streamdeckdroid.chat.TwitchChatConnector
 import io.streamdeckdroid.chat.android.OkHttpLineSocket
@@ -121,7 +124,7 @@ class AndroidSessionController @Inject constructor(
 
     private var chatKey: List<String>? = null
 
-    override fun goLive(config: StreamConfig) = StreamingService.goLive(context, config)
+    override fun goLive(config: StreamConfig) = StreamingService.goLive(context, config.oriented(verticalVideo))
     override fun stopLive() = StreamingService.stop(context)
     override fun requestScreenCapture() { screenRequests.tryEmit(Unit) }
     override fun switchCamera() = capture.switchCamera()
@@ -212,18 +215,36 @@ class AndroidSessionController @Inject constructor(
         }
     }
 
-    private val webChat = WebChatOverlay(context, compositor)
+    private val webOverlays = mapOf(
+        WebSlot.CHAT to WebChatOverlay(context, compositor, WebSlot.CHAT.layerId, frameMs = 200, startY = 160),
+        WebSlot.ALERTS to WebChatOverlay(context, compositor, WebSlot.ALERTS.layerId, frameMs = 100, startY = 520),
+    )
+    private val webConfigs = mutableMapOf<WebSlot, WebChatConfig>()
 
-    override fun setWebChat(config: WebChatConfig, askPermission: Boolean): Boolean {
-        if (config.active && !webChat.canShow()) {
+    /** El formato del video; lo usan la captura de pantalla y los cuadros web. */
+    var verticalVideo = false
+        private set
+
+    override fun setVertical(vertical: Boolean) {
+        if (verticalVideo == vertical) return
+        verticalVideo = vertical
+        // La captura se creó con el otro formato: hay que volver a pedirla.
+        if (capture.screenActive.value) stopScreenCapture()
+        webConfigs.forEach { (slot, config) -> setWebOverlay(slot, config, askPermission = false) }
+    }
+
+    override fun setWebOverlay(slot: WebSlot, config: WebChatConfig, askPermission: Boolean): Boolean {
+        webConfigs[slot] = config
+        val overlay = webOverlays.getValue(slot)
+        if (config.active && !overlay.canShow()) {
             if (askPermission) openOverlaySettings()
             return false
         }
-        webChat.apply(config)
+        overlay.apply(config, verticalVideo)
         return true
     }
 
-    override fun reloadWebChat() = webChat.reload()
+    override fun reloadWebOverlay(slot: WebSlot) = webOverlays.getValue(slot).reload()
 
     private fun openOverlaySettings() {
         context.startActivity(
@@ -254,16 +275,9 @@ class AndroidSessionController @Inject constructor(
             kickChatroom = settings.getString("kickRoom", "").orEmpty(),
             channels = ChatChannels.decode(settings.getString("channels", "").orEmpty()),
             youTubeKey = settings.getString("ytKey", "").orEmpty(),
-            web = WebChatConfig(
-                url = settings.getString("webUrl", "").orEmpty(),
-                floating = settings.getBoolean("webFloating", false),
-                inStream = settings.getBoolean("webStream", false),
-                size = settings.getFloat("webSize", 0.6f),
-                textZoom = settings.getInt("webZoom", 100),
-                background = settings.getFloat("webBg", 0f),
-                right = settings.getBoolean("webRight", false),
-                bottom = settings.getBoolean("webBottom", true),
-            ),
+            web = readWeb(settings, "web", d.web),
+            alerts = readWeb(settings, "alert", d.alerts),
+            vertical = settings.getBoolean("vertical", d.vertical),
         )
     }
 
@@ -274,10 +288,24 @@ class AndroidSessionController @Inject constructor(
             .putBoolean("burnIn", prefs.burnIn).putFloat("camX", prefs.cameraX).putFloat("camY", prefs.cameraY)
             .putFloat("camSize", prefs.cameraSize).putString("kickRoom", prefs.kickChatroom)
             .putString("channels", ChatChannels.encode(prefs.channels)).putString("ytKey", prefs.youTubeKey)
-            .putString("webUrl", prefs.web.url).putBoolean("webFloating", prefs.web.floating)
-            .putBoolean("webStream", prefs.web.inStream).putFloat("webSize", prefs.web.size)
-            .putInt("webZoom", prefs.web.textZoom).putFloat("webBg", prefs.web.background)
-            .putBoolean("webRight", prefs.web.right).putBoolean("webBottom", prefs.web.bottom)
+            .putWeb("web", prefs.web).putWeb("alert", prefs.alerts).putBoolean("vertical", prefs.vertical)
             .apply()
     }
+
+    private fun readWeb(s: SharedPreferences, key: String, d: WebChatConfig) = d.copy(
+        url = s.getString("${key}Url", d.url).orEmpty(),
+        floating = s.getBoolean("${key}Floating", d.floating),
+        inStream = s.getBoolean("${key}Stream", d.inStream),
+        size = s.getFloat("${key}Size", d.size),
+        textZoom = s.getInt("${key}Zoom", d.textZoom),
+        background = s.getFloat("${key}Bg", d.background),
+        right = s.getBoolean("${key}Right", d.right),
+        bottom = s.getBoolean("${key}Bottom", d.bottom),
+        middle = s.getBoolean("${key}Middle", d.middle),
+    )
+
+    private fun SharedPreferences.Editor.putWeb(key: String, c: WebChatConfig) = this
+        .putString("${key}Url", c.url).putBoolean("${key}Floating", c.floating).putBoolean("${key}Stream", c.inStream)
+        .putFloat("${key}Size", c.size).putInt("${key}Zoom", c.textZoom).putFloat("${key}Bg", c.background)
+        .putBoolean("${key}Right", c.right).putBoolean("${key}Bottom", c.bottom).putBoolean("${key}Middle", c.middle)
 }

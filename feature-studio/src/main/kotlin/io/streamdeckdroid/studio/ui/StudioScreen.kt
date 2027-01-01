@@ -43,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,6 +71,7 @@ import io.streamdeckdroid.chat.ChatChannels
 import io.streamdeckdroid.chat.ChatMessage
 import io.streamdeckdroid.chat.ConnectorState
 import io.streamdeckdroid.chat.WebChatConfig
+import io.streamdeckdroid.chat.WebSlot
 import io.streamdeckdroid.chat.android.platformIcon
 import io.streamdeckdroid.media.AudioSourceId
 import io.streamdeckdroid.media.DefaultScenes
@@ -79,7 +81,7 @@ import io.streamdeckdroid.media.Preset
 import io.streamdeckdroid.media.TargetState
 import io.streamdeckdroid.studio.StudioViewModel
 
-private val TABS = listOf("Chat", "Chat web", "Cuentas", "Audio", "Ajustes")
+private val TABS = listOf("Chat", "Chat web", "Alertas", "Cuentas", "Audio", "Ajustes")
 
 @Composable
 fun StudioScreen(
@@ -102,19 +104,23 @@ fun StudioScreen(
         val body = Modifier.weight(1f).fillMaxWidth().padding(8.dp)
         when (tab) {
             0 -> ChatPanel(vm, body)
-            1 -> Scrolling(body) { WebChatPanel(vm) }
-            2 -> Scrolling(body) { AccountsPanel(vm, onManageAccounts) }
-            3 -> Scrolling(body) { AudioPanel(vm) }
+            1 -> Scrolling(body) { WebOverlayPanel(vm, WebSlot.CHAT) }
+            2 -> key(WebSlot.ALERTS) { Scrolling(body) { WebOverlayPanel(vm, WebSlot.ALERTS) } }
+            3 -> Scrolling(body) { AccountsPanel(vm, onManageAccounts) }
+            4 -> Scrolling(body) { AudioPanel(vm) }
             else -> Scrolling(body) { SettingsPanel(vm) }
         }
     }
+
+    val state by vm.ui.collectAsStateWithLifecycle()
+    val vertical = state.prefs.vertical
 
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
         if (maxWidth > maxHeight) {
             Row(Modifier.fillMaxSize()) {
                 Column(Modifier.weight(1.7f).fillMaxHeight().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        preview(Modifier.aspectRatio(16f / 9f))
+                        preview(if (vertical) Modifier.aspectRatio(9f / 16f, matchHeightConstraintsFirst = true) else Modifier.aspectRatio(16f / 9f))
                     }
                     Controls(vm)
                 }
@@ -123,7 +129,13 @@ fun StudioScreen(
         } else {
             Column(Modifier.fillMaxSize()) {
                 Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    preview(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                    if (vertical) {
+                        Box(Modifier.fillMaxWidth().height(300.dp), contentAlignment = Alignment.Center) {
+                            preview(Modifier.aspectRatio(9f / 16f, matchHeightConstraintsFirst = true))
+                        }
+                    } else {
+                        preview(Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+                    }
                     Controls(vm)
                 }
                 panel()
@@ -143,6 +155,11 @@ private fun Controls(vm: StudioViewModel) {
     val floating by vm.controlsVisible.collectAsStateWithLifecycle()
     val live = status.state == EngineState.LIVE || status.state == EngineState.STARTING
 
+    ChipRow {
+        // TikTok y similares van en vertical. No se puede cambiar en pleno directo.
+        FilterChip(!ui.prefs.vertical, { vm.setVertical(false) }, { Text("Horizontal") }, enabled = !live)
+        FilterChip(ui.prefs.vertical, { vm.setVertical(true) }, { Text("Vertical (TikTok)") }, enabled = !live)
+    }
     ChipRow {
         DefaultScenes.all.forEach { scene ->
             FilterChip(ui.scene.id == scene.id, { vm.selectScene(scene) }, { Text(scene.name) })
@@ -171,44 +188,57 @@ private fun Controls(vm: StudioViewModel) {
 }
 
 @Composable
-private fun WebChatPanel(vm: StudioViewModel) {
+private fun WebOverlayPanel(vm: StudioViewModel, slot: WebSlot) {
+    val alerts = slot == WebSlot.ALERTS
     val ui by vm.ui.collectAsStateWithLifecycle()
-    val web = ui.prefs.web
+    val web = ui.prefs.web(slot)
     var url by rememberSaveable { mutableStateOf(web.url) }
     val valid = WebChatConfig.isValidUrl(url.trim())
 
-    Text("Pega el enlace de tu chat, igual que en una fuente de navegador de OBS.", style = MaterialTheme.typography.labelMedium)
+    Text(
+        if (alerts) "Alertas de seguidores y donaciones: pega el enlace de tu overlay de StreamElements o Streamlabs, el mismo que usarías en OBS. No lo compartas: es privado."
+        else "Pega el enlace de tu chat, igual que en una fuente de navegador de OBS.",
+        style = MaterialTheme.typography.labelMedium,
+    )
     OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Enlace (https://… o local)") })
     if (url.isNotBlank() && !valid) Text("Enlace no válido: usa https://, o http:// solo para direcciones de tu red.", color = MaterialTheme.colorScheme.error)
     if ("127.0.0.1" in url || "localhost" in url) {
         Text("127.0.0.1 es este mismo teléfono. Si el chat corre en tu PC, cambia ese número por la IP de la PC.", style = MaterialTheme.typography.labelSmall)
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { vm.setWebChat(web.copy(url = url.trim())) }, enabled = valid && url.trim() != web.url) { Text("Guardar enlace") }
-        TextButton(onClick = vm::reloadWebChat, enabled = web.active) { Text("Recargar") }
+        Button(onClick = { vm.setWebOverlay(slot, web.copy(url = url.trim())) }, enabled = valid && url.trim() != web.url) { Text("Guardar enlace") }
+        TextButton(onClick = { vm.reloadWebOverlay(slot) }, enabled = web.active) { Text("Recargar") }
     }
     val saved = WebChatConfig.isValidUrl(web.url)
     ChipRow {
-        FilterChip(web.floating, { vm.setWebChat(web.copy(floating = !web.floating)) }, { Text("Ventana flotante") }, enabled = saved)
-        FilterChip(web.inStream, { vm.setWebChat(web.copy(inStream = !web.inStream)) }, { Text("Mostrar en el directo") }, enabled = saved)
+        FilterChip(web.floating, { vm.setWebOverlay(slot, web.copy(floating = !web.floating)) }, { Text("Ventana flotante") }, enabled = saved)
+        FilterChip(web.inStream, { vm.setWebOverlay(slot, web.copy(inStream = !web.inStream)) }, { Text("Mostrar en el directo") }, enabled = saved)
     }
     Text(
         "La primera vez, Android pide el permiso «mostrar sobre otras apps»; actívalo y vuelve a tocar el botón. " +
-            "Si capturas la pantalla, usa solo una de las dos opciones para que el chat no salga doble.",
+            "Si capturas la pantalla, usa solo una de las dos opciones para que no salga doble.",
         style = MaterialTheme.typography.labelSmall,
     )
     Text("Tamaño")
-    Slider(web.size, { vm.setWebChat(web.copy(size = it)) }, valueRange = 0.3f..0.9f)
+    Slider(web.size, { vm.setWebOverlay(slot, web.copy(size = it)) }, valueRange = 0.25f..0.9f)
     Text("Letra: ${web.textZoom} %")
-    Slider(web.textZoom.toFloat(), { vm.setWebChat(web.copy(textZoom = it.toInt())) }, valueRange = 60f..250f)
+    Slider(web.textZoom.toFloat(), { vm.setWebOverlay(slot, web.copy(textZoom = it.toInt())) }, valueRange = 60f..250f)
     Text(if (web.background < 0.02f) "Fondo: transparente" else "Fondo: ${(web.background * 100).toInt()} %")
-    Slider(web.background, { vm.setWebChat(web.copy(background = it)) })
+    Slider(web.background, { vm.setWebOverlay(slot, web.copy(background = it)) })
     Text("Posición en el directo")
-    ChipRow {
-        FilterChip(!web.right && !web.bottom, { vm.setWebChat(web.copy(right = false, bottom = false)) }, { Text("Arriba izq.") })
-        FilterChip(web.right && !web.bottom, { vm.setWebChat(web.copy(right = true, bottom = false)) }, { Text("Arriba der.") })
-        FilterChip(!web.right && web.bottom, { vm.setWebChat(web.copy(right = false, bottom = true)) }, { Text("Abajo izq.") })
-        FilterChip(web.right && web.bottom, { vm.setWebChat(web.copy(right = true, bottom = true)) }, { Text("Abajo der.") })
+    if (alerts) {
+        ChipRow {
+            FilterChip(!web.middle && !web.bottom, { vm.setWebOverlay(slot, web.copy(middle = false, bottom = false)) }, { Text("Arriba") })
+            FilterChip(web.middle, { vm.setWebOverlay(slot, web.copy(middle = true)) }, { Text("Centro") })
+            FilterChip(!web.middle && web.bottom, { vm.setWebOverlay(slot, web.copy(middle = false, bottom = true)) }, { Text("Abajo") })
+        }
+    } else {
+        ChipRow {
+            FilterChip(!web.right && !web.bottom, { vm.setWebOverlay(slot, web.copy(right = false, bottom = false)) }, { Text("Arriba izq.") })
+            FilterChip(web.right && !web.bottom, { vm.setWebOverlay(slot, web.copy(right = true, bottom = false)) }, { Text("Arriba der.") })
+            FilterChip(!web.right && web.bottom, { vm.setWebOverlay(slot, web.copy(right = false, bottom = true)) }, { Text("Abajo izq.") })
+            FilterChip(web.right && web.bottom, { vm.setWebOverlay(slot, web.copy(right = true, bottom = true)) }, { Text("Abajo der.") })
+        }
     }
 }
 

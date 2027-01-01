@@ -72,6 +72,15 @@ class MediaLogicTest {
         assertEquals(1f, policy.update(0, 210).bitrateFactor)
     }
 
+    @Test fun `en vertical se intercambia el tamano y el chat no se deforma`() {
+        val tall = config.oriented(true)
+        assertEquals(720 to 1280, tall.width to tall.height)
+        assertEquals(tall, tall.oriented(true))
+        assertEquals(config, tall.oriented(false))
+        val chat = DefaultScenes.all.first().oriented(true).layers.first { it.kind == LayerKind.CHAT }
+        assertEquals(chat.width * tall.width, chat.height * tall.height, 1f)
+    }
+
     @Test fun `recorte centrado no deforma`() {
         assertEquals(1f to 1f, CenterCrop.scale(1.5f, 1.5f))
         assertEquals(0.5f to 1f, CenterCrop.scale(2f, 1f))

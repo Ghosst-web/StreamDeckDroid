@@ -11,6 +11,8 @@ import io.streamdeckdroid.chat.ChatAggregatorService
 import io.streamdeckdroid.chat.ChatChannel
 import io.streamdeckdroid.chat.OverlayStyle
 import io.streamdeckdroid.chat.WebChatConfig
+import io.streamdeckdroid.chat.WebSlot
+import io.streamdeckdroid.media.oriented
 import io.streamdeckdroid.media.AudioSettings
 import io.streamdeckdroid.media.DefaultScenes
 import io.streamdeckdroid.media.Layer
@@ -50,8 +52,9 @@ interface SessionController {
     fun refreshChat(destinations: List<Destination>)
     fun setBubbleStyle(style: OverlayStyle)
     /** Devuelve false si falta el permiso de mostrar sobre otras apps. */
-    fun setWebChat(config: WebChatConfig, askPermission: Boolean): Boolean
-    fun reloadWebChat()
+    fun setWebOverlay(slot: WebSlot, config: WebChatConfig, askPermission: Boolean): Boolean
+    fun reloadWebOverlay(slot: WebSlot)
+    fun setVertical(vertical: Boolean)
     fun loadPrefs(): StudioPrefs
     fun savePrefs(prefs: StudioPrefs)
 }
@@ -67,7 +70,11 @@ data class StudioPrefs(
     val channels: List<ChatChannel> = emptyList(),
     val youTubeKey: String = "",
     val web: WebChatConfig = WebChatConfig(),
-)
+    val alerts: WebChatConfig = WebChatConfig(size = 0.5f, ratio = 1.4f, center = true, bottom = false),
+    val vertical: Boolean = false,
+) {
+    fun web(slot: WebSlot) = if (slot == WebSlot.CHAT) web else alerts
+}
 
 data class StudioUiState(
     val prefs: StudioPrefs = StudioPrefs(),
@@ -106,7 +113,8 @@ class StudioViewModel @Inject constructor(
         burnIn.setStyle(saved.overlay)
         burnIn.setEnabled(saved.burnIn)
         session.setBubbleStyle(saved.overlay)
-        session.setWebChat(saved.web, askPermission = false)
+        session.setVertical(saved.vertical)
+        WebSlot.entries.forEach { session.setWebOverlay(it, saved.web(it), askPermission = false) }
         applyScene()
         // Al empezar la captura se cambia a una escena que la muestre; si no, parece que no funciona.
         viewModelScope.launch {
@@ -131,15 +139,18 @@ class StudioViewModel @Inject constructor(
     private fun applyScene() {
         val state = _ui.value
         val p = state.prefs
-        val web = p.web
-        val webLayer = Layer("webchat", LayerKind.IMAGE, x = web.x, y = web.y, width = web.width, height = web.size)
+        val webLayers = WebSlot.entries.map { slot ->
+            val box = p.web(slot).box(p.vertical)
+            Layer(slot.layerId, LayerKind.IMAGE, x = box.x, y = box.y, width = box.width, height = box.height)
+        }
+        val scene = state.scene.oriented(p.vertical)
         engine.selectScene(
-            state.scene.copy(
-                layers = state.scene.layers.map {
+            scene.copy(
+                layers = scene.layers.map {
                     if (it.kind == LayerKind.CAMERA && it.width < 1f) {
                         it.copy(x = p.cameraX, y = p.cameraY, width = p.cameraSize, height = p.cameraSize)
                     } else it
-                } + webLayer, // encima de todo; no dibuja nada si está apagado
+                } + webLayers, // encima de todo; no dibujan nada si están apagadas
             ),
         )
     }
@@ -169,15 +180,21 @@ class StudioViewModel @Inject constructor(
 
     fun setKickChatroom(id: String) = updatePrefs { it.copy(kickChatroom = id.filter(Char::isDigit)) }
 
-    fun setWebChat(config: WebChatConfig) {
-        val allowed = session.setWebChat(config, askPermission = config.active)
-        // Sin permiso se conserva el enlace y los ajustes, con el chat apagado.
+    fun setWebOverlay(slot: WebSlot, config: WebChatConfig) {
+        val allowed = session.setWebOverlay(slot, config, askPermission = config.active)
+        // Sin permiso se conserva el enlace y los ajustes, con el cuadro apagado.
         val stored = if (allowed) config else config.copy(floating = false, inStream = false)
-        updatePrefs { it.copy(web = stored) }
+        updatePrefs { if (slot == WebSlot.CHAT) it.copy(web = stored) else it.copy(alerts = stored) }
         applyScene()
     }
 
-    fun reloadWebChat() = session.reloadWebChat()
+    fun reloadWebOverlay(slot: WebSlot) = session.reloadWebOverlay(slot)
+
+    fun setVertical(vertical: Boolean) {
+        session.setVertical(vertical)
+        updatePrefs { it.copy(vertical = vertical) }
+        applyScene()
+    }
 
     fun addChannel(channel: ChatChannel) {
         updatePrefs { p -> p.copy(channels = p.channels.filterNot { it.key == channel.key } + channel) }
