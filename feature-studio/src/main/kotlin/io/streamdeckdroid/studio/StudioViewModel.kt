@@ -80,6 +80,7 @@ class StudioViewModel @Inject constructor(
     val levels = engine.audioLevels
     val destinations = accounts.destinations
     val messages = chat.messages
+    val chatStatus = chat.status
     val screenActive = session.screenActive
     val screenError = session.screenError
 
