@@ -91,7 +91,7 @@ fun StudioScreen(
     vm: StudioViewModel = hiltViewModel(),
 ) {
     LaunchedEffect(recommended, recommendedKbps) {
-        if (recommended != null && recommendedKbps > 0) vm.selectPreset(recommended, recommendedKbps)
+        if (recommended != null && recommendedKbps > 0) vm.suggestPreset(recommended, recommendedKbps)
     }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     // movableContentOf conserva la misma superficie al girar el teléfono.
@@ -156,9 +156,9 @@ private fun Controls(vm: StudioViewModel) {
     val live = status.state == EngineState.LIVE || status.state == EngineState.STARTING
 
     ChipRow {
-        // TikTok y similares van en vertical. No se puede cambiar en pleno directo.
-        FilterChip(!ui.prefs.vertical, { vm.setVertical(false) }, { Text("Horizontal") }, enabled = !live)
-        FilterChip(ui.prefs.vertical, { vm.setVertical(true) }, { Text("Vertical (TikTok)") }, enabled = !live)
+        Text("Vista:", style = MaterialTheme.typography.labelMedium)
+        FilterChip(!ui.prefs.vertical, { vm.setVertical(false) }, { Text("Horizontal 16:9") })
+        FilterChip(ui.prefs.vertical, { vm.setVertical(true) }, { Text("Vertical 9:16") })
     }
     ChipRow {
         DefaultScenes.all.forEach { scene ->
@@ -250,12 +250,13 @@ private fun AccountsPanel(vm: StudioViewModel, onManageAccounts: () -> Unit) {
     val destinations by vm.destinations.collectAsStateWithLifecycle()
     val live = status.state == EngineState.LIVE || status.state == EngineState.STARTING
 
-    Text("Marca a dónde transmitir. Puedes quitar o volver a poner una cuenta en pleno directo.", style = MaterialTheme.typography.labelMedium)
+    Text("Marca a dónde transmitir y el formato de cada cuenta. Puedes tener unas en horizontal y otras en vertical a la vez.", style = MaterialTheme.typography.labelMedium)
     destinations.forEach { d ->
         val target = targets[d.id]
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        ChipRow {
             platformIcon(d.platform)?.let { Image(painterResource(it), contentDescription = d.platform.label, Modifier.size(24.dp)) }
             FilterChip(d.enabled, { vm.toggleDestination(d) }, { Text(d.name) }, enabled = status.state != EngineState.STARTING)
+            FilterChip(d.vertical, { vm.setDestinationVertical(d, !d.vertical) }, { Text(if (d.vertical) "Vertical" else "Horizontal") }, enabled = !live)
             target?.let { Text("${stateLabel(it.state)} · ${it.sentBytes / 1_000_000} MB") }
         }
         target?.detail?.let { Text(spanishError(it), color = MaterialTheme.colorScheme.error) }

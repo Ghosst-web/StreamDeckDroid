@@ -81,6 +81,22 @@ class MediaLogicTest {
         assertEquals(chat.width * tall.width, chat.height * tall.height, 1f)
     }
 
+    @Test fun `cada destino recibe el video de su formato y el mismo audio`() = withScope { scope ->
+        val transports = mapOf("h" to FakeTransport(), "v" to FakeTransport())
+        val manager = MultiTargetManager(scope, { transports.getValue(it.id) })
+        manager.add(dest("h"), config)
+        manager.add(dest("v").copy(vertical = true), config.oriented(true))
+        manager.sink(false).onVideoFormat(format)
+        manager.sink(true).onVideoFormat(format)
+        manager.status.first { s -> s.values.all { it.state == TargetState.LIVE } }
+        manager.sink(false).onPacket(EncodedPacket(TrackType.VIDEO, ByteArray(1), 0, true))
+        manager.sink(true).onPacket(EncodedPacket(TrackType.VIDEO, ByteArray(2), 0, true))
+        manager.onPacket(EncodedPacket(TrackType.AUDIO, ByteArray(3), 0))
+        while (transports.values.any { it.sent.size < 2 }) delay(5)
+        assertEquals(listOf(1, 3), transports.getValue("h").sent.map { it.data.size })
+        assertEquals(listOf(2, 3), transports.getValue("v").sent.map { it.data.size })
+    }
+
     @Test fun `recorte centrado no deforma`() {
         assertEquals(1f to 1f, CenterCrop.scale(1.5f, 1.5f))
         assertEquals(0.5f to 1f, CenterCrop.scale(2f, 1f))
@@ -108,7 +124,7 @@ class MediaLogicTest {
         }
         val compositor = object : SceneCompositor {
             override fun setScene(scene: Scene) { shown = scene.id }
-            override fun setEncoderOutput(target: RenderTarget?, config: StreamConfig?) = Unit
+            override fun setEncoderOutput(target: RenderTarget?, config: StreamConfig?, vertical: Boolean) = Unit
             override fun setPreviewOutput(target: RenderTarget?) = Unit
             override fun setFrameRate(fps: Int) = Unit
             override fun setOverlayImage(layerId: String, image: OverlayImage?) = Unit
@@ -120,7 +136,7 @@ class MediaLogicTest {
             override fun start(config: StreamConfig, sink: PacketSink) = Unit
             override fun stop() = Unit
         }
-        val engine = DefaultStreamEngine(encoder, compositor, audio, MultiTargetManager(scope, { FakeTransport() }))
+        val engine = DefaultStreamEngine(encoder, compositor, audio, MultiTargetManager(scope, { FakeTransport() }), verticalEncoder = encoder)
         engine.setPaused(true)
         assertEquals(false, engine.status.value.paused)
         engine.start(config, listOf(dest("a")))
@@ -151,7 +167,7 @@ class MediaLogicTest {
         }
         val compositor = object : SceneCompositor {
             override fun setScene(scene: Scene) = Unit
-            override fun setEncoderOutput(target: RenderTarget?, config: StreamConfig?) = Unit
+            override fun setEncoderOutput(target: RenderTarget?, config: StreamConfig?, vertical: Boolean) = Unit
             override fun setPreviewOutput(target: RenderTarget?) = Unit
             override fun setFrameRate(fps: Int) { calls += "fps=$fps" }
             override fun setOverlayImage(layerId: String, image: OverlayImage?) = Unit
@@ -163,7 +179,7 @@ class MediaLogicTest {
             override fun start(config: StreamConfig, sink: PacketSink) = Unit
             override fun stop() = Unit
         }
-        val engine = DefaultStreamEngine(encoder, compositor, audio, MultiTargetManager(scope, { FakeTransport() }))
+        val engine = DefaultStreamEngine(encoder, compositor, audio, MultiTargetManager(scope, { FakeTransport() }), verticalEncoder = encoder)
         engine.start(config, emptyList())
         assertEquals(EngineState.ERROR, engine.status.value.state)
         engine.start(config, listOf(dest("a")))

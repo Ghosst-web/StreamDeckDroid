@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -37,7 +38,7 @@ import java.util.UUID
 import kotlinx.coroutines.launch
 
 /** Borrador de una plataforma. Solo en memoria: la clave no se persiste en claro. */
-private data class Draft(val name: String = "", val server: String = "", val key: String = "") {
+private data class Draft(val name: String = "", val server: String = "", val key: String = "", val vertical: Boolean? = null) {
     val empty get() = name.isBlank() && key.isBlank() && server.isBlank()
 }
 
@@ -72,6 +73,11 @@ fun AccountsForm(accounts: AccountRepository, destinations: List<Destination>) {
                     }
                 }
                 if (open[p] == true) {
+                    val vertical = draft.vertical ?: (p == Platform.TIKTOK)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(!vertical, { drafts[p] = draft.copy(vertical = false) }, { Text("Horizontal") })
+                        FilterChip(vertical, { drafts[p] = draft.copy(vertical = true) }, { Text("Vertical") })
+                    }
                     OutlinedTextField(draft.name, { drafts[p] = draft.copy(name = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Usuario del canal") })
                     if (defaultServer == null) {
                         OutlinedTextField(draft.server, { drafts[p] = draft.copy(server = it) }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Servidor (rtmp, rtmps, srt)") })
@@ -94,7 +100,7 @@ fun AccountsForm(accounts: AccountRepository, destinations: List<Destination>) {
                 drafts.toMap().filterValues { !it.empty }.forEach { (p, d) ->
                     val server = PlatformAdapters.of(p).defaultServerUrl ?: d.server.trim()
                     try {
-                        accounts.save(Destination(UUID.randomUUID().toString(), d.name.trim(), p, server, d.key.trim()))
+                        accounts.save(Destination(UUID.randomUUID().toString(), d.name.trim(), p, server, d.key.trim(), vertical = d.vertical ?: (p == Platform.TIKTOK)))
                         drafts.remove(p)
                         open.remove(p)
                     } catch (e: IllegalArgumentException) {

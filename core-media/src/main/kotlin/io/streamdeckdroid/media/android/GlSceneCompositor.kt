@@ -26,6 +26,7 @@ import io.streamdeckdroid.media.RenderTarget
 import io.streamdeckdroid.media.Scene
 import io.streamdeckdroid.media.SceneCompositor
 import io.streamdeckdroid.media.StreamConfig
+import io.streamdeckdroid.media.oriented
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -45,7 +46,7 @@ class GlSceneCompositor : SceneCompositor {
     private var pbuffer: EGLSurface = EGL14.EGL_NO_SURFACE
 
     private class Output(val egl: EGLSurface, val surface: Surface)
-    private var encoderOut: Output? = null
+    private val encoderOuts = arrayOfNulls<Output>(2) // 0 horizontal, 1 vertical
     private var previewOut: Output? = null
 
     private class Video(val texture: Int, val surfaceTexture: SurfaceTexture, val surface: Surface) {
@@ -90,9 +91,10 @@ class GlSceneCompositor : SceneCompositor {
 
     override fun setFrameRate(fps: Int) = post { frameMs = 1000L / fps.coerceIn(1, 60) }
 
-    override fun setEncoderOutput(target: RenderTarget?, config: StreamConfig?) {
+    override fun setEncoderOutput(target: RenderTarget?, config: StreamConfig?, vertical: Boolean) {
         // Síncrono: al volver, la superficie antigua ya no se usa y el códec puede liberarse.
-        runBlockingOnGl { encoderOut = replace(encoderOut, (target as? SurfaceTarget)?.surface) }
+        val slot = if (vertical) 1 else 0
+        runBlockingOnGl { encoderOuts[slot] = replace(encoderOuts[slot], (target as? SurfaceTarget)?.surface) }
     }
 
     override fun setPreviewOutput(target: RenderTarget?) =
@@ -128,7 +130,7 @@ class GlSceneCompositor : SceneCompositor {
         gl.post {
             released = true
             gl.removeCallbacks(tick)
-            encoderOut = replace(encoderOut, null)
+            encoderOuts.indices.forEach { encoderOuts[it] = replace(encoderOuts[it], null) }
             previewOut = replace(previewOut, null)
             videos.values.forEach { it.surface.release(); it.surfaceTexture.release() }
             EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
@@ -186,7 +188,7 @@ class GlSceneCompositor : SceneCompositor {
             runCatching { v.surfaceTexture.updateTexImage(); v.surfaceTexture.getTransformMatrix(v.matrix) }
         }
         val now = System.nanoTime()
-        encoderOut?.let { draw(it, now) }
+        encoderOuts.forEach { out -> out?.let { draw(it, now) } }
         previewOut?.let { draw(it, now) }
     }
 
@@ -200,7 +202,10 @@ class GlSceneCompositor : SceneCompositor {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA) // bitmaps premultiplicados
-        scene.layers.forEach { drawLayer(it, size[0], size[1]) }
+        // Cada salida (y la vista previa) usa la composición que corresponde a su forma.
+        val tall = size[1] > size[0]
+        val layers = if (tall) (scene.portrait ?: scene.oriented(true)).layers else scene.layers
+        layers.forEach { drawLayer(it, size[0], size[1]) }
         EGLExt.eglPresentationTimeANDROID(display, out.egl, timeNs)
         EGL14.eglSwapBuffers(display, out.egl)
     }
@@ -208,9 +213,12 @@ class GlSceneCompositor : SceneCompositor {
     private fun drawLayer(layer: Layer, outW: Int, outH: Int) {
         val w = (layer.width * outW).toInt()
         val h = (layer.height * outH).toInt()
-        GLES20.glViewport((layer.x * outW).toInt(), outH - (layer.y * outH).toInt() - h, w, h)
+        val left = (layer.x * outW).toInt()
+        val bottom = outH - (layer.y * outH).toInt() - h
+        GLES20.glViewport(left, bottom, w, h)
         when (layer.kind) {
-            LayerKind.CAMERA, LayerKind.SCREEN -> videos[layer.kind]?.let { v ->
+            LayerKind.SCREEN -> videos[layer.kind]?.let { v -> drawScreen(v, layer, left, bottom, w, h) }
+            LayerKind.CAMERA -> videos[layer.kind]?.let { v ->
                 // Rotación alrededor del centro antes de aplicar la matriz del SurfaceTexture.
                 Matrix.setIdentityM(scratch, 0)
                 Matrix.translateM(scratch, 0, 0.5f, 0.5f, 0f)
@@ -228,6 +236,26 @@ class GlSceneCompositor : SceneCompositor {
             LayerKind.TEXT -> drawQuad(program2d, GLES20.GL_TEXTURE_2D, textTexture(layer), flipY, layer.alpha)
             LayerKind.IMAGE, LayerKind.CHAT -> images[layer.id]?.let { drawQuad(program2d, GLES20.GL_TEXTURE_2D, it, flipY, layer.alpha) }
         }
+    }
+
+    /**
+     * La pantalla se captura en un cuadrado, centrada. Aquí se toma solo la zona con imagen
+     * y se ajusta entera dentro de la capa: sin deformar ni recortar, en cualquier formato.
+     */
+    private fun drawScreen(v: Video, layer: Layer, left: Int, bottom: Int, w: Int, h: Int) {
+        val aspect = if (v.aspect > 0f) v.aspect else 1f
+        var fitW = w
+        var fitH = (w / aspect).toInt()
+        if (fitH > h) {
+            fitH = h
+            fitW = (h * aspect).toInt()
+        }
+        GLES20.glViewport(left + (w - fitW) / 2, bottom + (h - fitH) / 2, fitW, fitH)
+        val m = v.matrix.copyOf()
+        Matrix.translateM(m, 0, 0.5f, 0.5f, 0f)
+        Matrix.scaleM(m, 0, minOf(1f, aspect), minOf(1f, 1f / aspect), 1f)
+        Matrix.translateM(m, 0, -0.5f, -0.5f, 0f)
+        drawQuad(programOes, GLES11Ext.GL_TEXTURE_EXTERNAL_OES, v.texture, m, layer.alpha)
     }
 
     private fun textTexture(layer: Layer): Int {

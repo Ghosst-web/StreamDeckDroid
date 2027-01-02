@@ -40,7 +40,12 @@ class DefaultStreamEngine(
     private val audio: AudioPipeline,
     private val multiTarget: MultiTargetManager,
     private val thermalPolicy: ThermalPolicy = ThermalPolicy(),
+    /** Segundo codificador, para el video 9:16. */
+    private val verticalEncoder: EncoderPipeline,
+    private val onSessionStart: () -> Unit = {},
 ) : StreamEngine {
+    /** Formatos que se están codificando ahora (false = horizontal, true = vertical). */
+    private val encoding = mutableSetOf<Boolean>()
     private val _status = MutableStateFlow(EngineStatus())
     override val status = _status.asStateFlow()
     override val targets = multiTarget.status
@@ -60,12 +65,12 @@ class DefaultStreamEngine(
         }
         _status.value = EngineStatus(EngineState.STARTING, config, config.videoKbps, config.fps, lastThermal)
         try {
-            val surface = encoder.prepare(config)
-            multiTarget.onKeyframeNeeded = encoder::requestKeyframe
-            active.forEach { multiTarget.add(it, config) }
+            onSessionStart()
+            multiTarget.onKeyframeNeeded = { vertical -> encoderFor(vertical).requestKeyframe() }
             compositor.setFrameRate(config.fps)
-            compositor.setEncoderOutput(surface, config)
-            encoder.start(multiTarget)
+            // Solo se codifican los formatos que alguna cuenta usa.
+            active.map { it.vertical }.distinct().forEach { startVideo(it, config) }
+            active.forEach { multiTarget.add(it, config.oriented(it.vertical)) }
             audio.start(config, multiTarget)
             _status.update { it.copy(state = EngineState.LIVE) }
         } catch (e: Exception) {
@@ -74,19 +79,40 @@ class DefaultStreamEngine(
         }
     }
 
+    private fun encoderFor(vertical: Boolean) = if (vertical) verticalEncoder else encoder
+
+    private fun startVideo(vertical: Boolean, config: StreamConfig) {
+        if (vertical in encoding) return
+        val video = encoderFor(vertical)
+        encoding += vertical // antes de preparar: si falla, release() lo limpia
+        val surface = video.prepare(config.oriented(vertical))
+        compositor.setEncoderOutput(surface, config.oriented(vertical), vertical)
+        video.start(multiTarget.sink(vertical))
+    }
+
     @Synchronized
     override fun setTargetActive(destination: Destination, active: Boolean) {
-        val config = _status.value.config
-        if (_status.value.state != EngineState.LIVE || config == null) return
-        if (active) multiTarget.add(destination, config) else multiTarget.remove(destination.id)
+        val current = _status.value
+        val config = current.config
+        if (current.state != EngineState.LIVE || config == null) return
+        if (!active) return multiTarget.remove(destination.id)
+        runCatching {
+            if (destination.vertical !in encoding) {
+                startVideo(destination.vertical, config)
+                // El nuevo codificador respeta el recorte por calor vigente.
+                encoderFor(destination.vertical).setVideoBitrate(current.effectiveKbps)
+            }
+            multiTarget.add(destination, config.oriented(destination.vertical))
+        }.onFailure { e ->
+            _status.update { it.copy(error = "No se pudo añadir ${destination.name} (${e.javaClass.simpleName})") }
+        }
     }
 
     @Synchronized
     override fun setPaused(paused: Boolean) {
         if (_status.value.state != EngineState.LIVE || _status.value.paused == paused) return
         _status.update { it.copy(paused = paused) }
-        val vertical = _status.value.config?.let { it.height > it.width } == true
-        compositor.setScene(if (paused) DefaultScenes.paused.oriented(vertical) else scene)
+        compositor.setScene(if (paused) DefaultScenes.paused else scene)
         audio.update(if (paused) silenced(audioSettings) else audioSettings)
     }
 
@@ -102,8 +128,11 @@ class DefaultStreamEngine(
     private fun release() {
         // Orden: cortar productores antes de cerrar la salida.
         runCatching { audio.stop() }
-        runCatching { compositor.setEncoderOutput(null, null) }
-        runCatching { encoder.stop() }
+        encoding.forEach { vertical ->
+            runCatching { compositor.setEncoderOutput(null, null, vertical) }
+            runCatching { encoderFor(vertical).stop() }
+        }
+        encoding.clear()
         multiTarget.stopAll()
     }
 
@@ -131,7 +160,7 @@ class DefaultStreamEngine(
         }
         val kbps = (config.videoKbps * limits.bitrateFactor).toInt()
         val fps = minOf(config.fps, limits.maxFps)
-        if (kbps != current.effectiveKbps) encoder.setVideoBitrate(kbps)
+        if (kbps != current.effectiveKbps) encoding.forEach { encoderFor(it).setVideoBitrate(kbps) }
         if (fps != current.effectiveFps) compositor.setFrameRate(fps)
         _status.update { it.copy(effectiveKbps = kbps, effectiveFps = fps, thermalStatus = thermalStatus) }
     }

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import android.hardware.camera2.CameraCharacteristics
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -26,12 +27,12 @@ import io.streamdeckdroid.chat.KickPublicChatConnector
 import io.streamdeckdroid.chat.OverlayStyle
 import io.streamdeckdroid.chat.WebChatConfig
 import io.streamdeckdroid.chat.WebSlot
-import io.streamdeckdroid.media.oriented
 import android.content.SharedPreferences
 import io.streamdeckdroid.chat.android.KickChannels
 import io.streamdeckdroid.chat.TwitchChatConnector
 import io.streamdeckdroid.chat.android.OkHttpLineSocket
 import io.streamdeckdroid.media.EngineState
+import io.streamdeckdroid.media.AudioSettings
 import io.streamdeckdroid.media.StreamConfig
 import io.streamdeckdroid.media.StreamEngine
 import io.streamdeckdroid.media.android.BitmapImage
@@ -85,11 +86,17 @@ class AndroidSessionController @Inject constructor(
             stopLive()
             if (!appVisible) capture.stopCamera()
         },
-        onHide = { _controlsVisible.value = false },
+        onHide = {
+            _controlsVisible.value = false
+            rememberControls(false)
+        },
     )
 
     init {
         loadStartImage()
+        if (context.getSharedPreferences("studio", Context.MODE_PRIVATE).getBoolean("camFront", false)) {
+            capture.facing = CameraCharacteristics.LENS_FACING_FRONT
+        }
         scope.launch(Dispatchers.Main) {
             var previous = engine.status.value.state
             engine.status.collect { status ->
@@ -113,9 +120,12 @@ class AndroidSessionController @Inject constructor(
             return false
         }
         if (visible) controls.show() else controls.hide()
+        rememberControls(visible)
         _controlsVisible.value = visible
         return visible
     }
+
+    private fun rememberControls(visible: Boolean) = prefs.edit().putBoolean("controls", visible).apply()
 
     fun startFromControls() {
         if (context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) capture.startCamera()
@@ -124,10 +134,15 @@ class AndroidSessionController @Inject constructor(
 
     private var chatKey: List<String>? = null
 
-    override fun goLive(config: StreamConfig) = StreamingService.goLive(context, config.oriented(verticalVideo))
+    override fun goLive(config: StreamConfig) = StreamingService.goLive(context, config)
     override fun stopLive() = StreamingService.stop(context)
     override fun requestScreenCapture() { screenRequests.tryEmit(Unit) }
-    override fun switchCamera() = capture.switchCamera()
+    override fun switchCamera() {
+        capture.switchCamera()
+        prefs.edit().putBoolean("camFront", capture.facing == CameraCharacteristics.LENS_FACING_FRONT).apply()
+    }
+
+    override fun canOverlay() = Settings.canDrawOverlays(context)
 
     override fun stopScreenCapture() {
         // En directo solo se suelta la pantalla; fuera de directo se apaga también el servicio.
@@ -219,28 +234,13 @@ class AndroidSessionController @Inject constructor(
         WebSlot.CHAT to WebChatOverlay(context, compositor, WebSlot.CHAT.layerId, frameMs = 200, startY = 160),
         WebSlot.ALERTS to WebChatOverlay(context, compositor, WebSlot.ALERTS.layerId, frameMs = 100, startY = 520),
     )
-    private val webConfigs = mutableMapOf<WebSlot, WebChatConfig>()
-
-    /** El formato del video; lo usan la captura de pantalla y los cuadros web. */
-    var verticalVideo = false
-        private set
-
-    override fun setVertical(vertical: Boolean) {
-        if (verticalVideo == vertical) return
-        verticalVideo = vertical
-        // La captura se creó con el otro formato: hay que volver a pedirla.
-        if (capture.screenActive.value) stopScreenCapture()
-        webConfigs.forEach { (slot, config) -> setWebOverlay(slot, config, askPermission = false) }
-    }
-
     override fun setWebOverlay(slot: WebSlot, config: WebChatConfig, askPermission: Boolean): Boolean {
-        webConfigs[slot] = config
         val overlay = webOverlays.getValue(slot)
         if (config.active && !overlay.canShow()) {
             if (askPermission) openOverlaySettings()
             return false
         }
-        overlay.apply(config, verticalVideo)
+        overlay.apply(config)
         return true
     }
 
@@ -278,6 +278,19 @@ class AndroidSessionController @Inject constructor(
             web = readWeb(settings, "web", d.web),
             alerts = readWeb(settings, "alert", d.alerts),
             vertical = settings.getBoolean("vertical", d.vertical),
+            sceneId = settings.getString("scene", d.sceneId).orEmpty(),
+            audio = AudioSettings(
+                micGain = settings.getFloat("micGain", d.audio.micGain),
+                internalGain = settings.getFloat("internalGain", d.audio.internalGain),
+                micMuted = settings.getBoolean("micMuted", d.audio.micMuted),
+                internalMuted = settings.getBoolean("internalMuted", d.audio.internalMuted),
+                noiseSuppression = settings.getBoolean("noise", d.audio.noiseSuppression),
+                monitor = settings.getBoolean("monitor", d.audio.monitor),
+            ),
+            preset = settings.getString("preset", d.preset).orEmpty(),
+            kbps = settings.getInt("videoKbps", d.kbps),
+            bubble = settings.getBoolean("bubble", d.bubble),
+            controls = settings.getBoolean("controls", d.controls),
         )
     }
 
@@ -289,6 +302,11 @@ class AndroidSessionController @Inject constructor(
             .putFloat("camSize", prefs.cameraSize).putString("kickRoom", prefs.kickChatroom)
             .putString("channels", ChatChannels.encode(prefs.channels)).putString("ytKey", prefs.youTubeKey)
             .putWeb("web", prefs.web).putWeb("alert", prefs.alerts).putBoolean("vertical", prefs.vertical)
+            .putString("scene", prefs.sceneId).putString("preset", prefs.preset).putInt("videoKbps", prefs.kbps)
+            .putFloat("micGain", prefs.audio.micGain).putFloat("internalGain", prefs.audio.internalGain)
+            .putBoolean("micMuted", prefs.audio.micMuted).putBoolean("internalMuted", prefs.audio.internalMuted)
+            .putBoolean("noise", prefs.audio.noiseSuppression).putBoolean("monitor", prefs.audio.monitor)
+            .putBoolean("bubble", prefs.bubble)
             .apply()
     }
 

@@ -71,7 +71,7 @@ internal object DestinationCodec {
     private fun dec(s: String) = String(Base64.getDecoder().decode(s), Charsets.UTF_8)
 
     fun encode(list: List<Destination>): String = list.joinToString("\n") {
-        listOf(it.id, it.name, it.platform.name, it.serverUrl, it.streamKey, it.enabled.toString())
+        listOf(it.id, it.name, it.platform.name, it.serverUrl, it.streamKey, it.enabled.toString(), it.vertical.toString())
             .joinToString("|", transform = ::enc)
     }
 
@@ -79,7 +79,10 @@ internal object DestinationCodec {
     fun decode(raw: String): List<Destination> = raw.lineSequence().mapNotNull { line ->
         runCatching {
             val f = line.split('|').map(::dec)
-            Destination(f[0], f[1], Platform.valueOf(f[2]), f[3], f[4], f[5].toBoolean())
+            val platform = Platform.valueOf(f[2])
+            // Las cuentas guardadas antes no traen formato: TikTok se asume vertical.
+            val vertical = f.getOrNull(6)?.toBoolean() ?: (platform == Platform.TIKTOK)
+            Destination(f[0], f[1], platform, f[3], f[4], f[5].toBoolean(), vertical)
         }.getOrNull()
     }.toList()
 }

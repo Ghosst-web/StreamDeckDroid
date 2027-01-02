@@ -59,15 +59,16 @@ class WebChatOverlay(
         }
     }
 
-    fun apply(next: WebChatConfig, vertical: Boolean) {
+    fun apply(next: WebChatConfig) {
         val previous = config
         config = next
         handler.removeCallbacks(copy)
         if (!next.active || !canShow()) return close()
 
-        val box = next.box(vertical)
-        val width = (box.width * if (vertical) 720 else 1280).toInt()
-        val height = (box.height * if (vertical) 1280 else 720).toInt()
+        // El mismo dibujo sirve para los dos formatos; cada escena lo coloca a su medida.
+        val box = next.box(vertical = false)
+        val width = (box.width * 1280).toInt()
+        val height = (box.height * 720).toInt()
         val view = web ?: create(width, height)
         view.settings.textZoom = next.textZoom
         view.setBackgroundColor(backgroundColor())

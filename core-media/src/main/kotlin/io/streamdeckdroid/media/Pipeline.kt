@@ -48,7 +48,8 @@ data class Layer(
     val text: String? = null,
 )
 
-data class Scene(val id: String, val name: String, val layers: List<Layer>)
+/** [layers] es la composición 16:9; [portrait] la de 9:16 (si falta, se deduce). */
+data class Scene(val id: String, val name: String, val layers: List<Layer>, val portrait: Scene? = null)
 
 object DefaultScenes {
     private val chat = Layer("chat", LayerKind.CHAT, x = 0.02f, y = 0.45f, width = 0.35f, height = 0.53f)
@@ -68,7 +69,8 @@ object DefaultScenes {
 /** Todas las llamadas son seguras desde cualquier hilo; la implementación las pasa a su hilo de render. */
 interface SceneCompositor {
     fun setScene(scene: Scene)
-    fun setEncoderOutput(target: RenderTarget?, config: StreamConfig?)
+    /** Hay una salida por formato: horizontal y vertical pueden emitirse a la vez. */
+    fun setEncoderOutput(target: RenderTarget?, config: StreamConfig?, vertical: Boolean)
     fun setPreviewOutput(target: RenderTarget?)
     fun setFrameRate(fps: Int)
     fun setOverlayImage(layerId: String, image: OverlayImage?)

@@ -34,7 +34,6 @@ class CaptureController(private val context: Context, private val compositor: Gl
     private var sensorOrientation = 90
 
     var facing = CameraCharacteristics.LENS_FACING_BACK
-        private set
 
     /** Requiere el permiso CAMERA concedido. */
     @SuppressLint("MissingPermission")
@@ -101,7 +100,7 @@ class CaptureController(private val context: Context, private val compositor: Gl
 
     /** Llamar solo con el servicio ya en primer plano con tipo mediaProjection. */
     @Synchronized
-    fun startScreen(newProjection: MediaProjection, width: Int = 1280, height: Int = 720) {
+    fun startScreen(newProjection: MediaProjection, side: Int = 1280) {
         stopScreen()
         projection = newProjection
         screenError.value = null
@@ -110,12 +109,13 @@ class CaptureController(private val context: Context, private val compositor: Gl
             // El aviso de una captura anterior no debe cerrar la nueva.
             override fun onStop() { if (projection === newProjection) stopScreen() }
         }, handler)
-        compositor.inputSurface(LayerKind.SCREEN, width, height) { surface ->
+        watchScreenShape()
+        compositor.inputSurface(LayerKind.SCREEN, side, side) { surface ->
             if (projection !== newProjection) return@inputSurface
             runCatching {
                 // Cada consentimiento permite un único VirtualDisplay (Android 14+).
                 virtualDisplay = newProjection.createVirtualDisplay(
-                    "streamdeck", width, height, context.resources.displayMetrics.densityDpi,
+                    "streamdeck", side, side, context.resources.displayMetrics.densityDpi,
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, handler,
                 )
             }.onSuccess { _screenActive.value = true }
@@ -126,8 +126,29 @@ class CaptureController(private val context: Context, private val compositor: Gl
         }
     }
 
+    private val displays = context.getSystemService(DisplayManager::class.java)
+    private val screenShape = object : DisplayManager.DisplayListener {
+        override fun onDisplayChanged(displayId: Int) { if (displayId == Display.DEFAULT_DISPLAY) updateScreenShape() }
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+    }
+
+    /** El juego puede girar el teléfono: el compositor necesita saber la forma real. */
+    private fun watchScreenShape() {
+        displays.registerDisplayListener(screenShape, handler)
+        updateScreenShape()
+    }
+
+    @Suppress("DEPRECATION") // getRealSize sirve desde API 26 sin contexto de ventana
+    private fun updateScreenShape() {
+        val size = android.graphics.Point()
+        displays.getDisplay(Display.DEFAULT_DISPLAY)?.getRealSize(size)
+        if (size.x > 0 && size.y > 0) compositor.setContentAspect(LayerKind.SCREEN, size.x.toFloat() / size.y)
+    }
+
     @Synchronized
     fun stopScreen() {
+        runCatching { displays.unregisterDisplayListener(screenShape) }
         virtualDisplay?.release()
         virtualDisplay = null
         _screenActive.value = false

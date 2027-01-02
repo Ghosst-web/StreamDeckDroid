@@ -36,6 +36,7 @@ interface SessionController {
     /** Calidad que usará "Iniciar" en el botón flotante. */
     fun setStreamConfig(config: StreamConfig)
     val controlsVisible: StateFlow<Boolean>
+    fun canOverlay(): Boolean
     /** Devuelve si el botón flotante quedó visible. */
     fun setControls(visible: Boolean): Boolean
     fun requestScreenCapture()
@@ -54,7 +55,6 @@ interface SessionController {
     /** Devuelve false si falta el permiso de mostrar sobre otras apps. */
     fun setWebOverlay(slot: WebSlot, config: WebChatConfig, askPermission: Boolean): Boolean
     fun reloadWebOverlay(slot: WebSlot)
-    fun setVertical(vertical: Boolean)
     fun loadPrefs(): StudioPrefs
     fun savePrefs(prefs: StudioPrefs)
 }
@@ -71,7 +71,16 @@ data class StudioPrefs(
     val youTubeKey: String = "",
     val web: WebChatConfig = WebChatConfig(),
     val alerts: WebChatConfig = WebChatConfig(size = 0.5f, ratio = 1.4f, center = true, bottom = false),
+    /** Formato que se ve en la vista previa. */
     val vertical: Boolean = false,
+    val sceneId: String = "cam",
+    val audio: AudioSettings = AudioSettings(),
+    /** Vacío hasta que el usuario elija calidad; entonces manda sobre la recomendada. */
+    val preset: String = "",
+    val kbps: Int = 0,
+    val bubble: Boolean = false,
+    /** Lo guarda quien gestiona el botón flotante; savePrefs no lo escribe. */
+    val controls: Boolean = false,
 ) {
     fun web(slot: WebSlot) = if (slot == WebSlot.CHAT) web else alerts
 }
@@ -109,11 +118,25 @@ class StudioViewModel @Inject constructor(
 
     init {
         val saved = session.loadPrefs()
-        _ui.update { it.copy(prefs = saved) }
+        val preset = Preset.entries.firstOrNull { it.name == saved.preset } ?: _ui.value.preset
+        _ui.update {
+            it.copy(
+                prefs = saved,
+                scene = DefaultScenes.all.firstOrNull { s -> s.id == saved.sceneId } ?: it.scene,
+                audio = saved.audio,
+                preset = preset,
+                kbps = if (saved.kbps > 0) saved.kbps else preset.config.videoKbps,
+            )
+        }
+        engine.updateAudio(saved.audio)
+        session.setStreamConfig(preset.config.copy(videoKbps = _ui.value.kbps))
+        if (session.canOverlay()) {
+            if (saved.bubble) setBubble(true)
+            if (saved.controls) session.setControls(true)
+        }
         burnIn.setStyle(saved.overlay)
         burnIn.setEnabled(saved.burnIn)
         session.setBubbleStyle(saved.overlay)
-        session.setVertical(saved.vertical)
         WebSlot.entries.forEach { session.setWebOverlay(it, saved.web(it), askPermission = false) }
         applyScene()
         // Al empezar la captura se cambia a una escena que la muestre; si no, parece que no funciona.
@@ -133,25 +156,29 @@ class StudioViewModel @Inject constructor(
 
     fun selectScene(scene: Scene) {
         _ui.update { it.copy(scene = scene) }
+        updatePrefs { it.copy(sceneId = scene.id) }
         applyScene()
     }
 
+    /** La misma escena se compone dos veces: 16:9 y 9:16. */
     private fun applyScene() {
         val state = _ui.value
+        engine.selectScene(compose(state, vertical = false).copy(portrait = compose(state, vertical = true)))
+    }
+
+    private fun compose(state: StudioUiState, vertical: Boolean): Scene {
         val p = state.prefs
         val webLayers = WebSlot.entries.map { slot ->
-            val box = p.web(slot).box(p.vertical)
+            val box = p.web(slot).box(vertical)
             Layer(slot.layerId, LayerKind.IMAGE, x = box.x, y = box.y, width = box.width, height = box.height)
         }
-        val scene = state.scene.oriented(p.vertical)
-        engine.selectScene(
-            scene.copy(
-                layers = scene.layers.map {
-                    if (it.kind == LayerKind.CAMERA && it.width < 1f) {
-                        it.copy(x = p.cameraX, y = p.cameraY, width = p.cameraSize, height = p.cameraSize)
-                    } else it
-                } + webLayers, // encima de todo; no dibujan nada si están apagadas
-            ),
+        val scene = state.scene.oriented(vertical)
+        return scene.copy(
+            layers = scene.layers.map {
+                if (it.kind == LayerKind.CAMERA && it.width < 1f) {
+                    it.copy(x = p.cameraX, y = p.cameraY, width = p.cameraSize, height = p.cameraSize)
+                } else it
+            } + webLayers, // encima de todo; no dibujan nada si están apagadas
         )
     }
 
@@ -190,10 +217,11 @@ class StudioViewModel @Inject constructor(
 
     fun reloadWebOverlay(slot: WebSlot) = session.reloadWebOverlay(slot)
 
-    fun setVertical(vertical: Boolean) {
-        session.setVertical(vertical)
-        updatePrefs { it.copy(vertical = vertical) }
-        applyScene()
+    /** Solo cambia lo que se ve en la vista previa; cada cuenta tiene su propio formato. */
+    fun setVertical(vertical: Boolean) = updatePrefs { it.copy(vertical = vertical) }
+
+    fun setDestinationVertical(d: Destination, vertical: Boolean) = viewModelScope.launch {
+        accounts.save(d.copy(vertical = vertical))
     }
 
     fun addChannel(channel: ChatChannel) {
@@ -214,9 +242,18 @@ class StudioViewModel @Inject constructor(
     fun updateAudio(audio: AudioSettings) {
         engine.updateAudio(audio)
         _ui.update { it.copy(audio = audio) }
+        updatePrefs { it.copy(audio = audio) }
     }
 
     fun selectPreset(preset: Preset, kbps: Int = preset.config.videoKbps) {
+        _ui.update { it.copy(preset = preset, kbps = kbps) }
+        session.setStreamConfig(preset.config.copy(videoKbps = kbps))
+        updatePrefs { it.copy(preset = preset.name, kbps = kbps) }
+    }
+
+    /** Calidad recomendada al empezar: solo si el usuario no ha elegido una. */
+    fun suggestPreset(preset: Preset, kbps: Int) {
+        if (_ui.value.prefs.preset.isNotEmpty()) return
         _ui.update { it.copy(preset = preset, kbps = kbps) }
         session.setStreamConfig(preset.config.copy(videoKbps = kbps))
     }
@@ -239,6 +276,7 @@ class StudioViewModel @Inject constructor(
     fun setBubble(visible: Boolean) {
         val shown = session.setBubble(visible)
         _ui.update { it.copy(bubble = shown) }
+        updatePrefs { it.copy(bubble = shown) }
     }
 
     fun toggleDestination(d: Destination) = viewModelScope.launch {

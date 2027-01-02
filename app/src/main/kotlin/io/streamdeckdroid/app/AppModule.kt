@@ -57,6 +57,8 @@ object AppModule {
         compositor,
         AndroidAudioPipeline(clock) { capture.projection },
         MultiTargetManager(scope, transports),
+        verticalEncoder = MediaCodecEncoderPipeline(clock),
+        onSessionStart = clock::reset,
     )
 
     @Provides @Singleton fun chat(scope: CoroutineScope): ChatAggregatorService = ChatAggregatorService(scope)

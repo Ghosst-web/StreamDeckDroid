@@ -12,6 +12,8 @@ data class Destination(
     val serverUrl: String,
     val streamKey: String,
     val enabled: Boolean = true,
+    /** Recibe el video en 9:16 en vez de 16:9. */
+    val vertical: Boolean = false,
 ) {
     override fun toString() = "Destination(id=$id, name=$name, platform=$platform, enabled=$enabled)"
 }

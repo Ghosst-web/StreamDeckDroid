@@ -59,4 +59,13 @@ class AccountRepositoryTest {
         assertEquals("rtmps://live.twitch.tv:443/app/live_abc", IngestUrl.build(dest("1")))
         assertFalse(dest("1").toString().contains("live_abc"))
     }
+
+    @Test fun `el formato vertical se guarda`() = kotlinx.coroutines.runBlocking {
+        val store = InMemorySecretStore()
+        val tall = Destination("v", "Vertical", Platform.YOUTUBE, "rtmps://a.rtmps.youtube.com:443/live2", "k", vertical = true)
+        DefaultAccountRepository(store).save(tall)
+        val again = DefaultAccountRepository(store)
+        again.load()
+        org.junit.Assert.assertEquals(listOf(tall), again.destinations.value)
+    }
 }

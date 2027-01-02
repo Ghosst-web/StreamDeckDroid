@@ -41,8 +41,18 @@ class MultiTargetManager(
     private val _status = MutableStateFlow<Map<String, TargetStatus>>(emptyMap())
     val status: StateFlow<Map<String, TargetStatus>> = _status.asStateFlow()
 
-    @Volatile private var format = CompletableDeferred<VideoFormatInfo>()
-    @Volatile var onKeyframeNeeded: () -> Unit = {}
+    // Índice 0: video horizontal; 1: vertical. El audio es el mismo para todos.
+    @Volatile private var formats = newFormats()
+    @Volatile var onKeyframeNeeded: (vertical: Boolean) -> Unit = {}
+    private val portraitSink = object : PacketSink {
+        override fun onVideoFormat(info: VideoFormatInfo) { formats[1].complete(info) }
+        override fun onPacket(packet: EncodedPacket) = deliver(packet, vertical = true)
+    }
+
+    /** Dónde debe escribir el codificador de cada formato. */
+    fun sink(vertical: Boolean): PacketSink = if (vertical) portraitSink else this
+
+    private fun newFormats() = List(2) { CompletableDeferred<VideoFormatInfo>() }
 
     fun add(destination: Destination, config: StreamConfig) {
         if (targets.containsKey(destination.id)) return
@@ -59,14 +69,18 @@ class MultiTargetManager(
 
     fun stopAll() {
         targets.keys.toList().forEach(::remove)
-        format = CompletableDeferred() // la próxima sesión tendrá otro SPS/PPS
+        formats = newFormats() // la próxima sesión tendrá otro SPS/PPS
     }
 
-    override fun onVideoFormat(info: VideoFormatInfo) { format.complete(info) }
+    override fun onVideoFormat(info: VideoFormatInfo) { formats[0].complete(info) }
 
-    override fun onPacket(packet: EncodedPacket) {
+    override fun onPacket(packet: EncodedPacket) = deliver(packet, vertical = false)
+
+    /** [vertical] indica de qué codificador viene el video. */
+    private fun deliver(packet: EncodedPacket, vertical: Boolean) {
         for (t in targets.values) {
             if (!t.connected) continue
+            if (packet.type == TrackType.VIDEO && t.destination.vertical != vertical) continue
             if (t.needsKeyframe) {
                 // Tras conectar o perder vídeo, se reanuda solo desde un fotograma clave.
                 if (packet.type != TrackType.VIDEO || !packet.isKeyframe) continue
@@ -76,7 +90,7 @@ class MultiTargetManager(
                 count(t, dropped = 1)
                 if (packet.type == TrackType.VIDEO) {
                     t.needsKeyframe = true
-                    onKeyframeNeeded()
+                    onKeyframeNeeded(vertical)
                 }
             }
         }
@@ -87,14 +101,14 @@ class MultiTargetManager(
         while (isActive) {
             var transport: StreamTransport? = null
             try {
-                val info = format.await()
+                val info = formats[if (target.destination.vertical) 1 else 0].await()
                 transport = factory.create(target.destination)
                 transport.connect(IngestUrl.build(target.destination), config, info)
                 while (target.queue.tryReceive().isSuccess) Unit // descartar restos antiguos
                 target.needsKeyframe = true
                 target.connected = true
                 setState(target, TargetState.LIVE)
-                onKeyframeNeeded()
+                onKeyframeNeeded(target.destination.vertical)
                 for (packet in target.queue) {
                     transport.send(packet)
                     attempt = 0

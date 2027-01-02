@@ -25,7 +25,6 @@ class MediaCodecEncoderPipeline(private val clock: SessionClock) : EncoderPipeli
 
     override fun prepare(config: StreamConfig): RenderTarget {
         stop()
-        clock.reset()
         val mime = mimeOf(config.codec)
         val format = MediaFormat.createVideoFormat(mime, config.width, config.height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
