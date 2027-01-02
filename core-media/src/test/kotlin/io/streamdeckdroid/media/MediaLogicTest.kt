@@ -97,6 +97,33 @@ class MediaLogicTest {
         assertEquals(listOf(2, 3), transports.getValue("v").sent.map { it.data.size })
     }
 
+    @Test fun `si el servidor no contesta a tiempo se vuelve a intentar`() = withScope { scope ->
+        var attempts = 0
+        val transport = object : StreamTransport {
+            override suspend fun connect(url: String, config: StreamConfig, format: VideoFormatInfo) {
+                if (attempts++ == 0) withTimeout(1) { delay(1_000) }
+            }
+            override suspend fun send(packet: EncodedPacket) = Unit
+            override fun close() = Unit
+        }
+        val manager = MultiTargetManager(scope, { transport }, retryBaseMs = 5)
+        manager.add(dest("a"), config)
+        manager.onVideoFormat(format)
+        manager.status.first { it["a"]?.state == TargetState.LIVE }
+        assertEquals(2, attempts)
+    }
+
+    @Test fun `la red lenta baja la calidad y luego la recupera`() {
+        val policy = NetworkPolicy(stepDownMs = 10, recoveryMs = 100)
+        assertEquals(1f, policy.update(false, 0))
+        assertEquals(0.8f, policy.update(true, 1))
+        assertEquals(0.8f, policy.update(true, 5))
+        assertEquals(0.65f, policy.update(true, 11))
+        assertEquals(0.65f, policy.update(false, 50))
+        assertEquals(0.8f, policy.update(false, 111))
+        assertEquals(1f, policy.update(false, 211))
+    }
+
     @Test fun `recorte centrado no deforma`() {
         assertEquals(1f to 1f, CenterCrop.scale(1.5f, 1.5f))
         assertEquals(0.5f to 1f, CenterCrop.scale(2f, 1f))

@@ -79,6 +79,7 @@ private class RtmpTransport : RootEncoderTransport() {
     override fun open(url: String) = client.connect(url)
     override fun sendVideo(buffer: ByteBuffer, info: MediaCodec.BufferInfo) = client.sendVideo(buffer, info)
     override fun sendAudio(buffer: ByteBuffer, info: MediaCodec.BufferInfo) = client.sendAudio(buffer, info)
+    override fun isCongested() = client.hasCongestion()
     override fun close() = client.disconnect()
 }
 
@@ -91,6 +92,7 @@ private class SrtTransport : RootEncoderTransport() {
     override fun open(url: String) = client.connect(url)
     override fun sendVideo(buffer: ByteBuffer, info: MediaCodec.BufferInfo) = client.sendVideo(buffer, info)
     override fun sendAudio(buffer: ByteBuffer, info: MediaCodec.BufferInfo) = client.sendAudio(buffer, info)
+    override fun isCongested() = client.hasCongestion()
     override fun close() = client.disconnect()
 }
 

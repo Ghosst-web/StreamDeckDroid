@@ -9,6 +9,8 @@ interface StreamTransport {
     suspend fun connect(url: String, config: StreamConfig, format: VideoFormatInfo)
     /** Lanza excepción si la conexión se ha perdido. */
     suspend fun send(packet: EncodedPacket)
+    /** true si la red no está sacando los datos tan rápido como llegan. */
+    fun isCongested(): Boolean = false
     fun close()
 }
 

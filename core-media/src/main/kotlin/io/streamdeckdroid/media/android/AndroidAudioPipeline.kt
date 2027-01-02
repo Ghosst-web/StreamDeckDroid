@@ -43,7 +43,13 @@ class AndroidAudioPipeline(
     override fun start(config: StreamConfig, sink: PacketSink) {
         stop()
         running = true
-        worker = Thread({ runCatching { loop(config, sink) } }, "audio").apply { start() }
+        worker = Thread({
+            // Una llamada u otra app pueden quitar el micrófono: se reintenta mientras dure el directo.
+            while (running) {
+                runCatching { loop(config, sink) }
+                if (running) runCatching { Thread.sleep(500) }
+            }
+        }, "audio").apply { start() }
     }
 
     override fun stop() {

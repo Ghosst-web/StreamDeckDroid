@@ -6,6 +6,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,7 +28,8 @@ class MultiTargetManager(
     private val scope: CoroutineScope,
     private val factory: TransportFactory,
     private val queueSize: Int = 120,
-    private val maxRetries: Int = 8,
+    // Con esperas de hasta 32 s, aguanta cortes de red de unos 15 minutos.
+    private val maxRetries: Int = 30,
     private val retryBaseMs: Long = 1_000,
 ) : PacketSink {
     private class Target(val destination: Destination, queueSize: Int) {
@@ -35,6 +37,8 @@ class MultiTargetManager(
         @Volatile var needsKeyframe = true
         @Volatile var connected = false
         var job: Job? = null
+        @Volatile var transport: StreamTransport? = null
+        @Volatile var dropped = false
     }
 
     private val targets = java.util.concurrent.ConcurrentHashMap<String, Target>()
@@ -67,6 +71,16 @@ class MultiTargetManager(
         _status.update { it - id }
     }
 
+    /** ¿Algún destino no da abasto desde la última consulta? */
+    fun congested(): Boolean {
+        var result = false
+        for (t in targets.values) {
+            if (t.dropped || (t.connected && t.transport?.isCongested() == true)) result = true
+            t.dropped = false
+        }
+        return result
+    }
+
     fun stopAll() {
         targets.keys.toList().forEach(::remove)
         formats = newFormats() // la próxima sesión tendrá otro SPS/PPS
@@ -88,6 +102,7 @@ class MultiTargetManager(
             }
             if (!t.queue.trySend(packet).isSuccess) {
                 count(t, dropped = 1)
+                t.dropped = true
                 if (packet.type == TrackType.VIDEO) {
                     t.needsKeyframe = true
                     onKeyframeNeeded(vertical)
@@ -106,6 +121,7 @@ class MultiTargetManager(
                 transport.connect(IngestUrl.build(target.destination), config, info)
                 while (target.queue.tryReceive().isSuccess) Unit // descartar restos antiguos
                 target.needsKeyframe = true
+                target.transport = transport
                 target.connected = true
                 setState(target, TargetState.LIVE)
                 onKeyframeNeeded(target.destination.vertical)
@@ -114,6 +130,9 @@ class MultiTargetManager(
                     attempt = 0
                     count(target, bytes = packet.data.size.toLong())
                 }
+            } catch (e: TimeoutCancellationException) {
+                // Es un CancellationException, pero solo significa que el servidor no contestó.
+                edit(target) { it.copy(detail = "El servidor no respondió a tiempo") }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -123,7 +142,8 @@ class MultiTargetManager(
                 edit(target) { it.copy(detail = reason.take(160)) }
             } finally {
                 target.connected = false
-                transport?.close()
+                target.transport = null
+                runCatching { transport?.close() }
             }
             if (++attempt > maxRetries) {
                 setState(target, TargetState.FAILED)

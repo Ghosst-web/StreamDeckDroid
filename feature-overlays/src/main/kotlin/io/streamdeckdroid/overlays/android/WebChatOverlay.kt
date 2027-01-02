@@ -37,7 +37,8 @@ class WebChatOverlay(
     private val handler = Handler(Looper.getMainLooper())
     private var web: WebView? = null
     private var params: WindowManager.LayoutParams? = null
-    private var bitmap: Bitmap? = null
+    private var bitmap: Bitmap? = null // donde se dibuja
+    private var shown: Bitmap? = null // lo que ya está en el video
     private var config = WebChatConfig()
 
     fun canShow() = Settings.canDrawOverlays(context)
@@ -54,7 +55,14 @@ class WebChatOverlay(
                 canvas.translate(-view.scrollX.toFloat(), -view.scrollY.toFloat())
                 view.draw(canvas)
             }
-            compositor.setOverlayImage(layerId, BitmapImage(target))
+            // Subir una textura cuesta; un chat quieto no hace falta volver a subirlo.
+            val previous = shown
+            if (previous == null || !target.sameAs(previous)) {
+                compositor.setOverlayImage(layerId, BitmapImage(target))
+                shown = target
+                bitmap = previous?.takeIf { it.width == target.width && it.height == target.height }
+                    ?: Bitmap.createBitmap(target.width, target.height, Bitmap.Config.ARGB_8888)
+            }
             handler.postDelayed(this, frameMs)
         }
     }
@@ -85,6 +93,7 @@ class WebChatOverlay(
         if (bitmap?.width != width || bitmap?.height != height) {
             bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         }
+        shown = null
         if (next.inStream) handler.post(copy) else compositor.setOverlayImage(layerId, null)
     }
 
@@ -145,5 +154,6 @@ class WebChatOverlay(
         web = null
         params = null
         bitmap = null
+        shown = null
     }
 }

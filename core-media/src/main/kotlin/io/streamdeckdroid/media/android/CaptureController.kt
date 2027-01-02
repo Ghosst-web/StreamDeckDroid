@@ -57,11 +57,22 @@ class CaptureController(private val context: Context, private val compositor: Gl
                         }
                         preview(device, surface)
                     }
-                    override fun onDisconnected(device: CameraDevice) = device.close()
-                    override fun onError(device: CameraDevice, error: Int) = device.close()
+                    override fun onDisconnected(device: CameraDevice) {
+                        device.close()
+                        reopen(mine)
+                    }
+                    override fun onError(device: CameraDevice, error: Int) {
+                        device.close()
+                        reopen(mine)
+                    }
                 }, handler)
-            }
+            }.onFailure { reopen(mine) }
         }
+    }
+
+    /** Otra app puede tomar la cámara; se reintenta salvo que ya se haya cerrado o cambiado. */
+    private fun reopen(attempt: Int) {
+        handler.postDelayed({ synchronized(this) { if (attempt == generation) startCamera() } }, 3_000)
     }
 
     /** La matriz del SurfaceTexture corrige el sensor; falta compensar el giro de la pantalla. */

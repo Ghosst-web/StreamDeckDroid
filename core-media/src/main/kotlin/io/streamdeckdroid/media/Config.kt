@@ -36,6 +36,33 @@ object PresetSelector {
     }
 }
 
+/** Baja la calidad cuando la subida no da abasto y la recupera poco a poco. */
+class NetworkPolicy(private val stepDownMs: Long = 4_000, private val recoveryMs: Long = 30_000) {
+    private var level = 0
+    private var changedAt: Long? = null
+
+    @Synchronized
+    fun update(congested: Boolean, nowMs: Long): Float {
+        val since = changedAt?.let { nowMs - it }
+        if (congested) {
+            if (level < FACTORS.lastIndex && (since == null || since >= stepDownMs)) level++
+            changedAt = if (since == null || since >= stepDownMs) nowMs else changedAt
+        } else if (level > 0 && since != null && since >= recoveryMs) {
+            level--
+            changedAt = nowMs
+        }
+        return FACTORS[level]
+    }
+
+    @Synchronized
+    fun reset() {
+        level = 0
+        changedAt = null
+    }
+
+    private companion object { val FACTORS = listOf(1f, 0.8f, 0.65f, 0.5f, 0.35f) }
+}
+
 /** Niveles iguales a PowerManager.THERMAL_STATUS_* (0..6). */
 data class ThermalLimits(val bitrateFactor: Float, val maxFps: Int)
 

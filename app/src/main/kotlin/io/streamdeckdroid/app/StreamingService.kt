@@ -15,6 +15,8 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
+import android.net.wifi.WifiManager
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.AndroidEntryPoint
@@ -30,6 +32,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Mantiene vivo el directo. Debe arrancarse con la app visible (permisos "while-in-use"). */
@@ -43,6 +46,7 @@ class StreamingService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var thermalJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -84,6 +88,13 @@ class StreamingService : Service() {
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "streamdeck:live")
             .apply { setReferenceCounted(false); acquire(6 * 60 * 60 * 1000L) }
+        // Evita que el Wi-Fi entre en ahorro de energía a mitad del directo.
+        if (wifiLock == null) {
+            @Suppress("DEPRECATION")
+            wifiLock = applicationContext.getSystemService(WifiManager::class.java)
+                .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "streamdeck:live")
+                .apply { setReferenceCounted(false); acquire() }
+        }
         scope.launch {
             accounts.load()
             engine.start(config, accounts.destinations.value)
@@ -94,7 +105,13 @@ class StreamingService : Service() {
             }
             thermalJob?.cancel()
             thermalJob = launch {
-                ThermalMonitor(this@StreamingService).statuses().collect { engine.onThermalStatus(it, System.currentTimeMillis()) }
+                launch {
+                    while (true) {
+                        delay(2_000)
+                        engine.onNetworkTick(SystemClock.elapsedRealtime())
+                    }
+                }
+                ThermalMonitor(this@StreamingService).statuses().collect { engine.onThermalStatus(it, SystemClock.elapsedRealtime()) }
             }
         }
     }
@@ -138,6 +155,7 @@ class StreamingService : Service() {
     override fun onDestroy() {
         scope.cancel()
         engine.stop()
+        wifiLock?.let { if (it.isHeld) it.release() }
         wakeLock?.let { if (it.isHeld) it.release() }
         super.onDestroy()
     }

@@ -16,6 +16,7 @@ import android.opengl.Matrix
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
+import android.util.Log
 import android.view.Surface
 import io.streamdeckdroid.media.CenterCrop
 import io.streamdeckdroid.media.DefaultScenes
@@ -78,7 +79,8 @@ class GlSceneCompositor : SceneCompositor {
         override fun run() {
             if (released) return
             val start = SystemClock.uptimeMillis()
-            renderFrame()
+            // Una superficie puede desaparecer a mitad de un fotograma; se salta y se sigue.
+            runCatching { renderFrame() }.onFailure { Log.w("compositor", "fotograma descartado", it) }
             gl.postAtTime(this, start + frameMs)
         }
     }

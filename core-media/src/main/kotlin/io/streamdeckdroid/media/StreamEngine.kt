@@ -31,6 +31,8 @@ interface StreamEngine {
     fun selectScene(scene: Scene)
     fun updateAudio(settings: AudioSettings)
     fun onThermalStatus(thermalStatus: Int, nowMs: Long)
+    /** Llamar cada pocos segundos en directo para ajustar la calidad a la red. */
+    fun onNetworkTick(nowMs: Long)
 }
 
 /** Orquesta las piezas. No conoce Android, así que se prueba con dobles. */
@@ -51,6 +53,9 @@ class DefaultStreamEngine(
     override val targets = multiTarget.status
     override val audioLevels = audio.levels
     private var lastThermal = 0
+    private var thermalFactor = 1f
+    private val networkPolicy = NetworkPolicy()
+    private var networkFactor = 1f
     // Lo que el usuario tiene elegido; se restaura al salir de la pausa.
     private var scene = DefaultScenes.all.first()
     private var audioSettings = AudioSettings()
@@ -66,6 +71,9 @@ class DefaultStreamEngine(
         _status.value = EngineStatus(EngineState.STARTING, config, config.videoKbps, config.fps, lastThermal)
         try {
             onSessionStart()
+            networkPolicy.reset()
+            networkFactor = 1f
+            thermalFactor = 1f
             multiTarget.onKeyframeNeeded = { vertical -> encoderFor(vertical).requestKeyframe() }
             compositor.setFrameRate(config.fps)
             // Solo se codifican los formatos que alguna cuenta usa.
@@ -152,16 +160,33 @@ class DefaultStreamEngine(
     override fun onThermalStatus(thermalStatus: Int, nowMs: Long) {
         lastThermal = thermalStatus
         val limits = thermalPolicy.update(thermalStatus, nowMs)
+        thermalFactor = limits.bitrateFactor
         val current = _status.value
         val config = current.config
         if (current.state != EngineState.LIVE || config == null) {
             _status.update { it.copy(thermalStatus = thermalStatus) }
             return
         }
-        val kbps = (config.videoKbps * limits.bitrateFactor).toInt()
         val fps = minOf(config.fps, limits.maxFps)
-        if (kbps != current.effectiveKbps) encoding.forEach { encoderFor(it).setVideoBitrate(kbps) }
         if (fps != current.effectiveFps) compositor.setFrameRate(fps)
-        _status.update { it.copy(effectiveKbps = kbps, effectiveFps = fps, thermalStatus = thermalStatus) }
+        _status.update { it.copy(effectiveFps = fps, thermalStatus = thermalStatus) }
+        applyBitrate()
+    }
+
+    @Synchronized
+    override fun onNetworkTick(nowMs: Long) {
+        if (_status.value.state != EngineState.LIVE) return
+        networkFactor = networkPolicy.update(multiTarget.congested(), nowMs)
+        applyBitrate()
+    }
+
+    /** Calor y red reducen la misma tasa de bits. */
+    private fun applyBitrate() {
+        val current = _status.value
+        val config = current.config ?: return
+        val kbps = (config.videoKbps * thermalFactor * networkFactor).toInt()
+        if (kbps == current.effectiveKbps) return
+        encoding.forEach { encoderFor(it).setVideoBitrate(kbps) }
+        _status.update { it.copy(effectiveKbps = kbps) }
     }
 }
